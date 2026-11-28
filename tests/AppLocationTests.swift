@@ -33,7 +33,7 @@ import Foundation
         precondition(!AppLocation.isInstalled(scratch.appendingPathComponent("Recall.app"),folders:[system,personal]))
         // Only older copies of this app are retired: not the kept one, a newer
         // one, another app, or anything outside the folders' top level.
-        let kept=system.appendingPathComponent("Recall.app")
+        let kept=system.appendingPathComponent(Bunni.appFile)
         try fakeApp(system.appendingPathComponent("Overwatch 2 Mac.app"),version:"0.1.6",build:20)
         try fakeApp(system.appendingPathComponent("Overwatch 2 Mac RC.app"),version:"1.0.0",build:21)
         try fakeApp(kept,version:"1.0.0",build:22)
@@ -48,11 +48,11 @@ import Foundation
         try fm.removeItem(at:kept)
         try fakeApp(kept,identifier:"com.example.recall",version:"3.0",build:1)
         let unchecked=try AppLocation.destination(identifier:identifier,folders:[system,personal],create:false)
-        precondition(unchecked.path == personal.appendingPathComponent("Recall.app").path)
+        precondition(unchecked.path == personal.appendingPathComponent(Bunni.appFile).path)
         precondition(!fm.fileExists(atPath:personal.path),"Checking a destination must not create folders")
         let fallback=try AppLocation.destination(identifier:identifier,folders:[system,personal])
-        precondition(fallback.path == personal.appendingPathComponent("Recall.app").path)
-        try fakeApp(personal.appendingPathComponent("Recall.app"),identifier:"com.example.other",version:"1",build:1)
+        precondition(fallback.path == personal.appendingPathComponent(Bunni.appFile).path)
+        try fakeApp(personal.appendingPathComponent(Bunni.appFile),identifier:"com.example.other",version:"1",build:1)
         do { _ = try AppLocation.destination(identifier:identifier,folders:[system,personal]);fatalError("Replaced another app") }
         catch let e as SetupFailure { precondition(e.code == "app_name_taken") }
         let disk=await AppLocation.diskImageVolume(containing:URL(fileURLWithPath:"/Applications/Safari.app"))

@@ -67,11 +67,11 @@ enum AppLocation {
         var nameTaken=false
         for folder in folders {
             if !fm.fileExists(atPath:folder.path) {
-                guard create else { return folder.appendingPathComponent(Brand.name+".app") }
+                guard create else { return folder.appendingPathComponent(Bunni.appFile) }
                 try? fm.createDirectory(at:folder,withIntermediateDirectories:true)
             }
             guard fm.isWritableFile(atPath:folder.path) else { continue }
-            let target=folder.appendingPathComponent(Brand.name+".app")
+            let target=folder.appendingPathComponent(Bunni.appFile)
             if fm.fileExists(atPath:target.path),copy(at:target)?.identifier != identifier { nameTaken=true;continue }
             return target
         }
@@ -81,7 +81,7 @@ enum AppLocation {
     /// team, this identifier and version) before it replaces anything there.
     static func install(_ source:URL, at target:URL, team:String, identifier:String, version:String) async throws {
         let fm=FileManager.default
-        let staged=target.deletingLastPathComponent().appendingPathComponent(".\(Brand.name) \(version).app")
+        let staged=target.deletingLastPathComponent().appendingPathComponent(".\(Brand.windowTitle) \(version).app")
         try? fm.removeItem(at:staged)
         do {
             _ = try await UpdateInstaller.tool("/usr/bin/ditto",[source.path,staged.path])
