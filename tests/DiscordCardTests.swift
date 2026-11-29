@@ -41,6 +41,7 @@ import Foundation
         var monday=ProfileChange(at:day(26,22),season:25,session:LastSession(competitive:Tally(played:3,won:2,lost:1),other:0),before:[:],after:[:]);monday.heroes=["juno":3000]
         history.changes=[monday,today()]
         history.season=25;history.seasonSeen=day(20,18);history.seasonFirst=[rank(.tank,"gold",2,"gold")];history.seasonPeak=[tank,sixes];history.looked=day(28,19)
+        history.seasonFollows=true
         history.runs=[PlayedRun(start:day(26,21),end:day(26,23),matches:3),PlayedRun(start:day(27,21),end:day(27,23),matches:2)]
         return history
     }
@@ -52,7 +53,7 @@ import Foundation
     static func assets(_ card:[String:Any])->[String:String] { card["assets"] as? [String:String] ?? [:] }
 
     static func main() {
-        words();defaultCard();inAMatch();groupVoice();turns();designs();codes();countedHours();promises();phrases();englishCard();personas()
+        words();defaultCard();inAMatch();groupVoice();turns();designs();codes();countedHours();promises();phrases();englishCard();personas();cardUpdate()
         print("PASS: each piece's words, Full's card in the menus, in a match and in the group's voice, the lists taking turns, the designs, their codes, and the hours Recall counts")
     }
     /// Once Recall counts the hours, the card's hours are its count (a new season doesn't take them away), and without
@@ -61,7 +62,7 @@ import Foundation
         var counted=history();counted.hours=HeroHours(since:day(20,18),heroes:["ana":120*3600,"juno":3600])
         let i=inputs(history:counted)
         precondition(i.heroTime == ["ana":120*3600,"juno":3600] && i.topHeroes == ["ana","juno"])
-        precondition(text(.title(.hours),i) == "121h in Overwatch" && text(.title(.century),i) == "100 hours in","\(String(describing:text(.title(.hours),i)))")
+        precondition(text(.title(.hours),i) == "121h tracked by Bunni" && text(.title(.century),i) == "100 hours in","\(String(describing:text(.title(.hours),i)))")
         precondition(inputs(profile:nil,history:counted).heroTime.isEmpty,"no profile, no hours")
         precondition(inputs().heroTime == inputs().modes.reduce(into:[String:Int]()) { t,m in for (h,s) in m.heroes { t[h,default:0]+=s } },"before Recall counts: the profile's own")
         // Cardboard Support: Support main (45% or more of the hours, the most of any role) whose support heroes did more
@@ -81,11 +82,21 @@ import Foundation
     }
 
     static func words() {
-        // Rank: how the last session moved it (↑ one division; – the same), the season's climb and peak, every role.
-        precondition(text(.rank(.current)) == "Tank ↑ Emerald 1" && text(.rank(.current),rank:.role(.open)) == "6v6 – Emerald 1")
-        precondition(text(.rank(.climb)) == "Gold 2 → Emerald 1 this season" && text(.rank(.peak)) == "Season peak: Emerald 1")
-        precondition(text(.rank(.all)) == "Tank ↑ Emerald 1 · 6v6 – Emerald 1" && text(.rank(.change)) == "Tank ↑ Emerald 1")
+        // Rank: how the last session moved it while that's news (↑ one division; no mark when it didn't move), the season's
+        // climb and peak (none when the peak is the rank now), every role.
+        precondition(text(.rank(.current)) == "Tank ↑ Emerald 1" && text(.rank(.current),rank:.role(.open)) == "6v6 Emerald 1")
+        precondition(text(.rank(.climb)) == "Gold 2 → Emerald 1 this season" && text(.rank(.peak)) == nil,"the peak is the rank now: no turn")
+        var higher=history();higher.seasonPeak[0]=rank(.tank,"diamond",5,"diamond")
+        precondition(text(.rank(.peak),inputs(history:higher)) == "Season peak: Diamond 5")
+        // Old news: no mark.
+        var later=inputs(history:higher);later.history.runs.append(PlayedRun(start:day(29,20),end:day(29,22),matches:2));later.launched=day(30,19);later.now=day(30,20);later.history.looked=day(29,23)
+        precondition(text(.rank(.current),later) == "Tank Emerald 1" && text(.rank(.all),later) == "Tank Emerald 1 · 6v6 Emerald 1","\(String(describing:text(.rank(.all),later)))")
+        precondition(text(.rank(.all)) == "Tank ↑ Emerald 1 · 6v6 Emerald 1" && text(.rank(.change)) == "Tank ↑ Emerald 1")
         precondition(text(.rank(.current),rank:.role(.support)) == nil && text(.rank(.climb),rank:.role(.open)) == nil,"no rank in that role; no climb without a first rank")
+        // A season Recall joined partway: from the first rank it saw, with that day.
+        var partway=higher;partway.seasonFollows=false
+        precondition(text(.rank(.climb),inputs(history:partway)) == "Gold 2 → Emerald 1 since Oct 20" && text(.rank(.peak),inputs(history:partway)) == "Peak since Oct 20: Diamond 5",
+                     "\(String(describing:text(.rank(.climb),inputs(history:partway))))")
         var two=today();two.rankSteps=2
         var moved=history();moved.changes[1]=two
         precondition(text(.rank(.current),inputs(history:moved)) == "Tank ↟ Emerald 1")
@@ -95,19 +106,19 @@ import Foundation
         two.rankMoves=["tank":1,"open":-2];moved.changes[1]=two
         precondition(text(.rank(.all),inputs(history:moved)) == "Tank ↑ Emerald 1 · 6v6 ↡ Emerald 1")
         two.rankMoves=[:];moved.changes[1]=two
-        precondition(text(.rank(.all),inputs(history:moved)) == "Tank – Emerald 1 · 6v6 – Emerald 1","kept, and none moved")
+        precondition(text(.rank(.all),inputs(history:moved)) == "Tank Emerald 1 · 6v6 Emerald 1","kept, and none moved")
         precondition(CareerRank.moves(from:[rank(.tank,"gold",2,"g"),rank(.open,"emerald",1,"e"),rank(.support,"gold",1,"g")],
                                       to:[rank(.tank,"emerald",1,"e"),rank(.open,"emerald",1,"e"),rank(.damage,"gold",1,"g")]) == ["tank":11],
                      "Gold 2 to Emerald 1 is eleven divisions; a role that didn't move, or isn't in both looks, has none")
         // Records: each period with its tag, the last session's other modes, both modes, a win rate; none with no games.
         // The last session and today say when; the season says "this season", never a number.
-        precondition(text(.record(.last,.competitive,winRate:false)) == "Earlier tonight · Comp 1–0 · 1 other" && text(.record(.today,.competitive,winRate:false)) == "Earlier tonight · Comp 1–0")
+        precondition(text(.record(.last,.competitive,winRate:false)) == "Earlier today · Comp 1–0 · 1 other" && text(.record(.today,.competitive,winRate:false)) == "Earlier today · Comp 1–0")
         precondition(text(.record(.today,.competitive,winRate:false),inputs(now:day(28,14))) == "Earlier today · Comp 1–0")
-        precondition(text(.record(.week,.competitive,winRate:false)) == "Week · Comp 3–1" && text(.record(.season,.competitive,winRate:false)) == "This season · Comp 3–1")
-        precondition(text(.record(.all,.competitive,winRate:false)) == "This season · Comp 46–52" && text(.record(.all,.both,winRate:false)) == "Overall · Comp 46–52 · QP 297–281")
+        precondition(text(.record(.week,.competitive,winRate:false)) == "This week · Comp 3–1" && text(.record(.season,.competitive,winRate:false)) == "This season · Comp 46–52")
+        precondition(text(.record(.all,.competitive,winRate:false)) == "This season · Comp 46–52" && text(.record(.all,.both,winRate:false)) == "This season · Comp 46–52 · All time · QP 297–281")
         precondition(text(.record(.all,.quickPlay,winRate:false)) == "All time · QP 297–281")
         var unranked=profile();unranked.ranks=[]
-        precondition(text(.record(.all,.both,winRate:false),inputs(profile:unranked)) == "Overall · QP 297–281","no rank this season: the Comp totals are an older season's")
+        precondition(text(.record(.all,.both,winRate:false),inputs(profile:unranked)) == "All time · QP 297–281","no rank this season: the Comp totals are an older season's")
         // A day word for the last session; after a week, none.
         precondition(text(.record(.last,.competitive,winRate:false),inputs(now:day(29,20))) == "Last night · Comp 1–0 · 1 other")
         precondition(text(.record(.last,.competitive,winRate:false),inputs(now:day(31,20))) == "Wednesday · Comp 1–0 · 1 other")
@@ -115,24 +126,31 @@ import Foundation
         // A season Recall has known for over ten weeks is one the player stopped playing.
         var old=history();old.seasonSeen=day(1,0).addingTimeInterval(-60*86_400)
         precondition(text(.record(.season,.competitive,winRate:false),inputs(history:old)) == nil)
-        precondition(text(.record(.week,.competitive,winRate:true)) == "Week · Comp 3–1 · 75%" && text(.record(.week,.quickPlay,winRate:false)) == nil)
+        precondition(text(.record(.week,.competitive,winRate:true)) == "This week · Comp 3–1 · 75%" && text(.record(.week,.quickPlay,winRate:false)) == nil)
         precondition(text(.record(.today,.competitive,winRate:false),inputs(now:day(29,20))) == nil,"nothing yet today")
         // Heroes: "main" is earned by the most-played only; hours, role, win rate.
         precondition(text(.hero(nil,.main)) == "Juno main" && text(.hero("ana",.main)) == nil && text(.hero("ana",.hours)) == "Ana · 8h")
         precondition(text(.hero(nil,.role)) == "Support · Juno 15h" && text(.hero(nil,.winRate)) == "Juno · 55% wins in 40 games" && text(.hero("ana",.winRate)) == nil)
         // Bests, over both modes; the new one only while it is news.
-        precondition(text(.best(.eliminations)) == "Best: 53 elims in a game" && text(.best(.damage)) == "Best: 39,448 damage" && text(.best(.healing)) == "Best: 16,163 healing")
+        precondition(text(.best(.eliminations)) == "Best: 53 elims" && text(.best(.damage)) == "Best: 39,448 damage" && text(.best(.healing)) == "Best: 16,163 healing")
         precondition(text(.best(.killStreak)) == "Best: 27 kill streak" && text(.best(.multikill)) == "Best: 6-kill multikill" && text(.best(.new)) == "★ New best: 53 elims")
         // Tonight: from the log and the runs, no BattleTag needed.
         precondition(text(.tonight(.matches)) == "2 matches tonight" && text(.tonight(.matches),inputs(matches:1)) == "1 match tonight" && text(.tonight(.matches),inputs(matches:0)) == nil)
         precondition(text(.tonight(.matches),inputs(.match(since:day(28,19.9)),matches:3)) == "Match 3 tonight")
-        // "Today" in the daytime; a crash or relaunch less than ten minutes before joins the same night's count.
+        // "Today" in the daytime; every run earlier the same night joins the count (a relaunch, or another session).
         precondition(text(.tonight(.matches),inputs(matches:2,now:day(28,14))) == "2 matches today")
         var relaunched=history();relaunched.runs.append(PlayedRun(start:day(28,17.5),end:day(28,18.9),matches:4))
         precondition(text(.tonight(.matches),inputs(history:relaunched,matches:2)) == "6 matches tonight")
         relaunched.runs[relaunched.runs.count-1].end=day(28,18.5)
-        precondition(text(.tonight(.matches),inputs(history:relaunched,matches:2)) == "2 matches tonight","half an hour apart: another session")
-        precondition(text(.tonight(.nights),inputs(profile:nil)) == "3rd night in a row" && text(.tonight(.week),inputs(profile:nil)) == "Week · 5h played")
+        precondition(text(.tonight(.matches),inputs(history:relaunched,matches:2)) == "6 matches tonight","half an hour apart: another session, the same night's")
+        var afternoon=history();afternoon.runs.append(PlayedRun(start:day(28,13),end:day(28,15),matches:5))
+        precondition(text(.tonight(.matches),inputs(history:afternoon,matches:3)) == "8 matches today","an afternoon's matches count, and make it today's")
+        // The season's Competitive is the profile's own; a season Recall joined partway has no Quick Play total of its own.
+        var withQuick=history();withQuick.changes[1].session.quickplay=Tally(played:2,won:1,lost:1)
+        precondition(text(.record(.season,.quickPlay,winRate:false),inputs(history:withQuick)) == "This season · QP 1–1")
+        var joinedLate=withQuick;joinedLate.seasonFollows=false
+        precondition(text(.record(.season,.quickPlay,winRate:false),inputs(history:joinedLate)) == nil && text(.record(.season,.competitive,winRate:false),inputs(history:joinedLate)) == "This season · Comp 46–52")
+        precondition(text(.tonight(.nights),inputs(profile:nil)) == "3 days in a row" && text(.tonight(.week),inputs(profile:nil)) == "This week · 5h played")
         // Titles earned from the hours (Support is 57%; no role under 20% for flex; Juno 36%; 42 hours).
         precondition(text(.title(.endorsement)) == "Endorsement 5" && text(.title(.hours)) == "42h in Overwatch" && text(.title(.roleMain)) == "Support main")
         precondition(text(.title(.flex)) == nil && text(.title(.oneTrick)) == nil && text(.title(.century)) == nil)
@@ -177,7 +195,7 @@ import Foundation
         precondition(LastSession(eliminations:1,deaths:1,damage:900).stats == "1 elimination, 1 death, 900 damage" && LastSession(eliminations:3,deaths:0,healing:5).stats == "3 eliminations, 0 deaths, 5 healing")
         // A game opened at ten keeps its night past four in the morning.
         var late=inputs(profile:nil,now:day(29,4.5));late.launched=day(28,22)
-        precondition(text(.tonight(.nights),late) == "3rd night in a row")
+        precondition(text(.tonight(.nights),late) == "3 days in a row")
         // A clock before 1970 never turns a list below its first item.
         precondition(DiscordCardDesign.standard.turn(at:Date(timeIntervalSince1970:-100)) == 0)
         // A period's record brings the hero played most in it.
@@ -197,7 +215,7 @@ import Foundation
         // With the last session's hero large, the badge is the rank, its hover every role's.
         var hero=design;hero.lineTwo=[CardLine(piece:.record(.last,.both,winRate:false))]
         precondition(assets(hero.activity(inputs()))["large_image"] == "https://x/widow.png" && assets(hero.activity(inputs()))["small_image"] == "https://x/emerald.png")
-        precondition(assets(hero.activity(inputs()))["small_text"] == "Tank ↑ Emerald 1 · 6v6 – Emerald 1 · Playing on Mac with Recall")
+        precondition(assets(hero.activity(inputs()))["small_text"] == "Tank ↑ Emerald 1 · 6v6 Emerald 1 · Playing on Mac with Recall")
         precondition((card["timestamps"] as? [String:Int])?["start"] == Int(day(28,19).timeIntervalSince1970))
         precondition((card["buttons"] as? [[String:String]]) == [["label":"Get Recall for Mac","url":Brand.repository.absoluteString],
                                                                  ["label":"Career Profile","url":"https://overwatch.blizzard.com/en-us/career/pyxee-11248/"]])
@@ -217,19 +235,19 @@ import Foundation
         precondition(card["details"] as? String == "pyxee · In Menus" && card["state"] as? String == "2 matches tonight" && assets(card)["large_image"] == nil)
         precondition(assets(card)["small_image"] == DiscordAssets.macBadge.absoluteString && assets(card)["small_text"] == "Playing on Mac with Recall" && (card["buttons"] as? [[String:String]])?.count == 1)
         // No match yet tonight: the nights played instead.
-        precondition(design.activity(inputs(profile:nil,matches:0))["state"] as? String == "3rd night in a row")
+        precondition(design.activity(inputs(profile:nil,matches:0))["state"] as? String == "3 days in a row")
         precondition(design.activity(inputs(profile:nil,history:CareerHistory(),matches:0))["state"] == nil)
         // Where the log can't tell menus from a match: "In a Match", or "In Group" in the group's voice; past
         // results only (no news, no rank lines), the player's icon as the only picture, and the rank badge.
         card=design.activity(inputs(.unknown))
-        precondition(card["details"] as? String == "pyxee · In a Match" && card["state"] as? String == "Earlier tonight · Comp 1–0 · 1 other" && assets(card)["large_image"] == "https://x/avatar.png","\(card)")
+        precondition(card["details"] as? String == "pyxee · In a Match" && card["state"] as? String == "Earlier today · Comp 1–0 · 1 other" && assets(card)["large_image"] == "https://x/avatar.png","\(card)")
         precondition(assets(card)["small_image"] == "https://x/emerald.png")
         var grouped=design;grouped.party = .addCount
         precondition(grouped.activity(inputs(.unknown,voice:GroupVoice(count:3,channel:"P",party:"p")))["details"] as? String == "pyxee · In Group")
         var ranked=DiscordCardDesign(id:"r",name:"",lineOne:[.rank],lineTwo:[CardLine(piece:.rank(.current)),CardLine(piece:.record(.week,.competitive,winRate:false))])
         ranked.pace=20
         let unsure=(0..<4).compactMap { k in ranked.activity(inputs(.unknown,now:day(28,20).addingTimeInterval(TimeInterval(k*20))))["state"] as? String }
-        precondition(Set(unsure) == ["Week · Comp 3–1"] && ranked.activity(inputs(.unknown))["details"] as? String == "pyxee · In a Match","\(unsure)")
+        precondition(Set(unsure) == ["This week · Comp 3–1"] && ranked.activity(inputs(.unknown))["details"] as? String == "pyxee · In a Match","\(unsure)")
     }
 
     static func inAMatch() {
@@ -237,7 +255,7 @@ import Foundation
         // Highlights says past results only: no news, nothing about this match. The match's own timer, the player's
         // icon, the rank badge (in a match too).
         var card=design.activity(inputs(.match(since:since),matches:3))
-        precondition(card["details"] as? String == "pyxee · In a Match" && card["state"] as? String == "Earlier tonight · Comp 1–0 · 1 other" && assets(card)["large_image"] == "https://x/avatar.png","\(card)")
+        precondition(card["details"] as? String == "pyxee · In a Match" && card["state"] as? String == "Earlier today · Comp 1–0 · 1 other" && assets(card)["large_image"] == "https://x/avatar.png","\(card)")
         precondition(design.activity(inputs(.match(since:since),profile:nil,matches:3))["state"] as? String == "Match 3 tonight")
         precondition((card["timestamps"] as? [String:Int])?["start"] == Int(since.timeIntervalSince1970) && assets(card)["small_image"] == "https://x/emerald.png")
         precondition(card["buttons"] != nil,"the buttons make no claim about the match")
@@ -253,7 +271,7 @@ import Foundation
         precondition(mine.activity(inputs(.match(since:since),matches:3))["state"] as? String == "Match 3 tonight · Juno · 15h")
         mine.lineTwo=[CardLine(piece:.tonight(.matches),second:.record(.week,.competitive,winRate:false))]
         precondition(mine.activity(inputs(.match(since:since),matches:3))["state"] as? String == "Match 3 tonight")
-        precondition(mine.activity(inputs(matches:3))["state"] as? String == "3 matches tonight · Week · Comp 3–1")
+        precondition(mine.activity(inputs(matches:3))["state"] as? String == "3 matches tonight · This week · Comp 3–1")
     }
 
     static func groupVoice() {
@@ -267,8 +285,8 @@ import Foundation
         design.party = .addCount
         card=design.activity(inputs(voice:voice))
         precondition(card["state"] as? String == "Tank ↑ Emerald 1" && party(card) != nil)
-        precondition(design.activity(inputs(.unknown,voice:voice))["state"] as? String == "Earlier tonight · Comp 1–0 · 1 other","in a group: the past result kept, the count added")
-        precondition(design.activity(inputs(.match(since:day(28,19)),voice:voice))["state"] as? String == "Earlier tonight · Comp 1–0 · 1 other","in a match too: the past result kept")
+        precondition(design.activity(inputs(.unknown,voice:voice))["state"] as? String == "Earlier today · Comp 1–0 · 1 other","in a group: the past result kept, the count added")
+        precondition(design.activity(inputs(.match(since:day(28,19)),voice:voice))["state"] as? String == "Earlier today · Comp 1–0 · 1 other","in a match too: the past result kept")
         precondition(design.activity(inputs(.match(since:day(28,19)),profile:nil,history:CareerHistory(),voice:voice,matches:0))["state"] as? String == "In Group Voice","nothing to keep: the voice")
         design.party = .noCount
         card=design.activity(inputs(voice:voice))
@@ -282,13 +300,13 @@ import Foundation
         var design=DiscordCardDesign(id:"mine",name:"Mine",lineTwo:[CardLine(piece:.record(.week,.competitive,winRate:false)),CardLine(piece:.tonight(.matches)),CardLine(piece:.hero(nil,.hours))])
         let start=Date(timeIntervalSince1970:TimeInterval(design.turn(at:day(28,20))*45))
         func state(_ at:Date)->String? { design.activity(inputs(now:at))["state"] as? String }
-        let order=["Week · Comp 3–1","2 matches tonight","Juno · 15h"]
+        let order=["This week · Comp 3–1","2 matches tonight","Juno · 15h"]
         let first=order.firstIndex(of:state(start)!)!
         for k in 0..<6 { precondition(state(start.addingTimeInterval(TimeInterval(k*45)+10)) == order[(first+k)%3],"turn \(k)") }
         precondition(state(start.addingTimeInterval(44)) == state(start),"the same turn, the same card")
         precondition(design.nextTurn(inputs(now:start.addingTimeInterval(10))) == start.addingTimeInterval(45))
         // A line with nothing to say takes no turn: two lines left.
-        precondition(Set((0..<4).compactMap { k in design.activity(inputs(matches:0,now:start.addingTimeInterval(TimeInterval(k*45))))["state"] as? String }) == ["Week · Comp 3–1","Juno · 15h"])
+        precondition(Set((0..<4).compactMap { k in design.activity(inputs(matches:0,now:start.addingTimeInterval(TimeInterval(k*45))))["state"] as? String }) == ["This week · Comp 3–1","Juno · 15h"])
         // One line, one picture, one badge: nothing turns, so no refresh is asked for; the top heroes turn within one picture.
         precondition(DiscordCardDesign.standard.nextTurn(inputs()) == nil)
         var top=DiscordCardDesign.standard;top.pictures=[.topHeroes]
@@ -318,7 +336,7 @@ import Foundation
         precondition(DiscordCardDesign.readyMade.map(\.id) == ["default","climber","main","grinder","showoff","private"] && DiscordCardDesign.standard.readyMade)
         // Private profile: all from this Mac, with no profile at all; no BattleTag button.
         let privately=DiscordCardDesign.privateProfile.activity(inputs(profile:nil))
-        precondition(["2 matches tonight","3rd night in a row","Week · 5h played"].contains(privately["state"] as? String ?? "") && (privately["buttons"] as? [[String:String]])?.count == 1,"\(privately)")
+        precondition(["2 matches tonight","3 days in a row","This week · 5h played"].contains(privately["state"] as? String ?? "") && (privately["buttons"] as? [[String:String]])?.count == 1,"\(privately)")
         let main=DiscordCardDesign.readyMade[2]
         let card=main.activity(inputs())
         precondition(["Juno main","Juno · 15h","Support · Juno 15h"].contains(card["state"] as? String ?? ""),"\(card)")
@@ -427,7 +445,7 @@ import Foundation
         precondition(DiscordCardDesign.readyMade.map(\.id) == ["default","climber","main","grinder","showoff","private"])
         precondition(DiscordCardCode.encode(DiscordCardDesign.privateProfile) == "BRPD-N2P0-D004" && same("BRPD-N2P0-D004",.privateProfile))
         // The tables a code indexes: new values only at the end, the hero list never (a new hero is spelt out).
-        precondition(LineOne.allCases == [.name,.nameAndTitle,.main,.rank,.placeOnly,.phrase] && LinePhrase.Words.allCases.count == 16 && CardBadge.allCases == [.rank,.mac,.recall])
+        precondition(LineOne.allCases == [.name,.nameAndTitle,.main,.rank,.placeOnly,.phrase] && LinePhrase.Words.allCases.count == 26 && CardBadge.allCases == [.rank,.mac,.recall])
         precondition(CardMoment.allCases == [.rankChange,.newBest,.seasonHigh,.milestone,.comeback,.newSeason] && RankLine.allCases == [.current,.climb,.peak,.all,.change])
         precondition(RecordMode.allCases == [.competitive,.quickPlay,.both] && HeroLine.allCases == [.main,.hours,.role,.winRate] && TonightLine.allCases == [.matches,.nights,.week])
         precondition(BestLine.allCases == [.eliminations,.damage,.healing,.killStreak,.multikill,.new] && CareerPeriod.allCases == [.last,.today,.week,.season,.all])
@@ -524,6 +542,75 @@ import Foundation
         design.phrase=LinePhrase(words:.practicing,blank:.hero("wrecking-ball"))
         let back=DiscordCardCode.decode(DiscordCardCode.encode(design))
         precondition(back?.phrase == design.phrase && back?.lineOne == [.phrase])
+    }
+
+    /// The Discord card update: draws in a hero's record, Off-role's Auto, the 4 am week, 6v6's records, hero damage,
+    /// Recall's own hours, the season's dates, the later lines, their codes, and the fun words.
+    static func cardUpdate() {
+        // A hero's record under ten games adds up to its games, draws and all.
+        var drawn=profile();drawn.totals["quickplay"]?.heroGames=["juno":Tally(played:6,won:3,lost:2)]
+        precondition(text(.hero(nil,.winRate),inputs(profile:drawn)) == "Juno · 3–2–1")
+        // Off-role's Auto is the least-played role played, never the main; one role or no profile: the name.
+        var design=DiscordCardDesign(id:"p",name:"",lineOne:[.phrase]);design.phrase=LinePhrase(words:.offRole)
+        precondition(design.activity(inputs())["details"] as? String == "Off-role Damage · In Menus")
+        var oneRole=profile();for mode in ["competitive","quickplay"] { oneRole.totals[mode]?.heroes=["juno":3600] }
+        precondition(design.activity(inputs(profile:oneRole))["details"] as? String == "pyxee · In Menus")
+        design.phrase=LinePhrase(words:.rolePlayer)
+        precondition(design.activity(inputs())["details"] as? String == "Support player · In Menus")
+        // The week turns at 4 am on its first day, for the hours as for the records: a game at 1 am on Sunday night is
+        // last week's.
+        var week=CareerHistory();week.runs=[PlayedRun(start:day(26,1),end:day(26,2),matches:1),PlayedRun(start:day(26,5),end:day(26,6),matches:1)]
+        precondition(week.playedThisWeek(now:day(26,20),current:nil,calendar:calendar) == 3600)
+        precondition(CareerHistory.week(day(26,3),calendar)?.start == day(19,4) && CareerHistory.week(day(26,5),calendar)?.start == day(26,4))
+        // Competitive that is all 6v6 says so, like its rank; with 5v5 ranks too it's "Comp".
+        var sixes=profile();sixes.ranks=[sixesOnly]
+        precondition(text(.record(.season,.competitive,winRate:false),inputs(profile:sixes)) == "This season · 6v6 46–52" && text(.record(.season,.competitive,winRate:false)) == "This season · Comp 46–52")
+        precondition(text(.record(.last,.both,winRate:false),inputs(profile:sixes)) == "Earlier today · 6v6 1–0" && Tally(played:3,won:1,lost:1).sixes == "6v6 1–1–1")
+        precondition(DiscordCardDesign.standard.activity(inputs(.unknown,profile:sixes))["state"] as? String == "Earlier today · 6v6 1–0 · 1 other")
+        // Best damage is damage to heroes; all damage only without it. A new best tells it first too.
+        var heroDamage=profile();heroDamage.totals["competitive"]?.bests["hero_damage_done_most_in_game"]=25312
+        precondition(text(.best(.damage),inputs(profile:heroDamage)) == "Best: 25,312 damage" && text(.best(.damage)) == "Best: 39,448 damage")
+        // Recall's own count of the hours says so.
+        var counted=history();counted.hours=HeroHours(since:day(20,18),heroes:["juno":20*3600,"ana":10*3600])
+        precondition(text(.hero(nil,.hours),inputs(history:counted)) == "Juno · 20h tracked" && text(.hero(nil,.hours)) == "Juno · 15h" && text(.title(.hours),inputs(history:counted)) == "30h tracked by Bunni")
+        // The season's dates: its last week counts down; past the next one's start, the ranks are last season's.
+        let december={ (date:Int,hour:Double) in calendar.date(from:DateComponents(year:2026,month:12,day:date))!.addingTimeInterval(hour*3600) }
+        precondition(text(.more(.seasonEnds)) == nil && text(.more(.seasonEnds),inputs(now:december(1,18))) == nil,"only in the last seven days")
+        precondition(text(.more(.seasonEnds),inputs(now:december(5,20))) == "Season ends in 3 days" && text(.more(.seasonEnds),inputs(now:december(8,18))) == "Season ends in 1 day")
+        var turned=inputs(now:december(9,20));turned.history.looked=december(9,19)
+        precondition(turned.seasonTurned && text(.rank(.current),turned) == "New season · not placed yet" && text(.rank(.all),turned) == "New season · not placed yet")
+        precondition(text(.rank(.peak),turned) == nil && text(.record(.season,.competitive,winRate:false),turned) == nil && text(.more(.seasonEnds),turned) == nil && turned.rank(.highest) == nil)
+        precondition(text(.record(.all,.both,winRate:false),turned) == "All time · QP 297–281","last season's Comp is no longer this season's")
+        var placed=turned;placed.profile?.season=26
+        precondition(!placed.seasonTurned && text(.rank(.current),placed) == "Tank ↑ Emerald 1","placed in the new season: its rank")
+        // The later lines: each says something true or skips its turn, and brings its hero's picture.
+        var rates=profile();rates.totals["competitive"]?.heroGames=["ana":Tally(played:20,won:7,lost:13)]
+        precondition(text(.more(.comfortPick),inputs(profile:rates)) == "Comfort pick: Juno · 55%" && text(.more(.cursedOn),inputs(profile:rates)) == "Cursed on Ana · 35%")
+        precondition(text(.more(.cursedOn)) == nil,"no hero under 45%")
+        precondition(CardPiece.more(.cursedOn).picture(inputs(profile:rates),rank:.lastPlayed) == .hero("ana"))
+        precondition(text(.more(.nextMilestone)) == "2h to 10 on Ana" && text(.more(.duo)) == "Juno & Ana enjoyer")
+        precondition(text(.more(.weekHero)) == "Juno this week · 50m" && text(.more(.cheating)) == nil && text(.more(.tonightPick)) == nil)
+        var switched=history();switched.changes[1].heroes=["ana":4000]
+        precondition(text(.more(.cheating),inputs(history:switched)) == "Cheating on Juno with Ana" && text(.more(.tonightPick),inputs(history:switched)) == "Tonight’s pick: Ana")
+        precondition(CardPiece.more(.tonightPick).picture(inputs(history:switched),rank:.lastPlayed) == .hero("ana") && text(.more(.weekHero),inputs(history:switched)) == "Ana this week · 1h")
+        for line in MoreLine.allCases { precondition(text(.more(line),inputs(profile:nil)) == nil && CardPiece.more(line).safeInMatch,"\(line)") }
+        precondition(CardPiece.more(.duo).key == "more.duo")
+        // In a share code: a later part (part 1) that an older Recall reads past.
+        var card=DiscordCardDesign(id:"m",name:"Fun")
+        card.lineTwo=MoreLine.allCases.prefix(7).map { CardLine(piece:.more($0)) }
+        precondition(DiscordCardCode.decode(DiscordCardCode.encode(card)).map { $0.lineTwo } == card.lineTwo)
+        card.lineTwo=[CardLine(piece:.more(.seasonEnds),second:.hero(nil,.main))]
+        precondition(DiscordCardCode.decode(DiscordCardCode.encode(card)).map { $0.lineTwo } == card.lineTwo)
+        precondition(MoreLine.allCases == [.weekHero,.comfortPick,.cursedOn,.nextMilestone,.tonightPick,.cheating,.duo,.seasonEnds])
+        // Fun words, and the retired phrases: Practicing reads as Learning (not only tonight), the others as the name.
+        var phrase=DiscordCardDesign(id:"p",name:"",lineOne:[.phrase])
+        func one(_ words:LinePhrase.Words,_ blank:LinePhrase.Blank = .auto)->String? { phrase.phrase=LinePhrase(words:words,blank:blank);return phrase.activity(inputs())["details"] as? String }
+        precondition(one(.enjoyer) == "Juno enjoyer · In Menus" && one(.bannedFrom,.hero("ana")) == "Banned from Ana · In Menus" && one(.hardstuck) == "Hardstuck · In Menus")
+        precondition(one(.practicing,.hero("ana")) == "Learning Ana · In Menus" && one(.lastGame) == "pyxee · In Menus" && one(.oneMore) == "pyxee · In Menus")
+        precondition(!LinePhrase.Words.learning.tonight && !LinePhrase.Words.practicing.tonight && LinePhrase.Words.practicing.retired && LinePhrase.Words.feeder.fun && !LinePhrase.Words.soloQueue.fun)
+        precondition(LinePhrase.Words.allCases.suffix(10) == [.healBot,.pocketMercy,.eloHell,.hardstuck,.feeder,.enjoyer,.apologist,.orNothing,.fearMy,.bannedFrom])
+        phrase.phrase=LinePhrase(words:.fearMy,blank:.hero("wrecking-ball"))
+        precondition(DiscordCardCode.decode(DiscordCardCode.encode(phrase))?.phrase == phrase.phrase)
     }
 
     /// The card is in English whatever the Mac's language; Settings' own words stay in it. A Bundle that

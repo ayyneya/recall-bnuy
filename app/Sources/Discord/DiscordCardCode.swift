@@ -265,6 +265,8 @@ enum DiscordCardCode {
         case .tonight(let line): bits.put(6,3);bits.put(TonightLine.allCases.firstIndex(of:line)!,2)
         // Topic 7 is a title, or (after a 1) a later Recall's piece: skip(_:).
         case .title(let line): bits.put(7,3);bits.put(0,1);bits.put(TitleLine.allCases.firstIndex(of:line)!,3)
+        // A later line: topic 7, a 1, then a part an older Recall reads past (part 1, five bits: which MoreLine).
+        case .more(let line): bits.put(7,3);bits.put(1,1);bits.put(1,4);bits.put(5,6);bits.put(MoreLine.allCases.firstIndex(of:line)!,5)
         }
     }
     private static func piece(_ bits:inout Bits,format:Int)->Part<CardPiece>? {
@@ -291,7 +293,12 @@ enum DiscordCardCode {
         default:
             if format >= 1 {
                 guard let later=bits.take(1) else { return nil }
-                if later == 1 { return skip(&bits) ? .unknown : nil }
+                if later == 1 {
+                    // Part 1 is a MoreLine; any other part (or a line past the list's end) is a later Recall's.
+                    guard let part=bits.take(4),let length=bits.take(6),var payload=bits.slice(length) else { return nil }
+                    if part == 1,let index=payload.take(5),index < MoreLine.allCases.count { return .known(.more(MoreLine.allCases[index])) }
+                    return .unknown
+                }
             }
             return map(one(TitleLine.allCases,3)) { .title($0) }
         }

@@ -174,6 +174,8 @@ private struct GalleryCaption: View {
             }.foregroundStyle(DiscordColors.ink(0.42)).frame(height:16)
         }
         .padding(.top,2).padding(.horizontal,20).padding(.bottom,14)
+        // On the stage, which stays dark in Light too: its words and buttons in dark's colours.
+        .environment(\.colorScheme,.dark)
         .animation(.curve(.out,0.3),value:studio.sharing)
         .animation(.curve(.out,0.3),value:studio.importing)
         // As My cards opens; and on a step, in from the side the cards come from.

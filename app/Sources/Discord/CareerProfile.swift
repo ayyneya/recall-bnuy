@@ -50,6 +50,13 @@ struct CareerRank: Codable, Equatable {
 /// Games, as the profile counts them.
 struct Tally: Codable, Equatable {
     var played=0,won=0,lost=0
+    /// Games neither won nor lost (Overwatch's draws): what's played beyond the two.
+    var drawn:Int { max(0,played-won-lost) }
+    /// "Comp 2–1", or "Comp 2–1–1" with a draw, so the record adds up to the games played (and to its win rate).
+    var comp:String { drawn > 0 ? L("Comp {0}–{1}–{2}",String(won),String(lost),String(drawn)) : L("Comp {0}–{1}",String(won),String(lost)) }
+    var quick:String { drawn > 0 ? L("QP {0}–{1}–{2}",String(won),String(lost),String(drawn)) : L("QP {0}–{1}",String(won),String(lost)) }
+    /// Competitive that is all 6v6, as the rank says it ("6v6 Emerald 1").
+    var sixes:String { drawn > 0 ? L("6v6 {0}–{1}–{2}",String(won),String(lost),String(drawn)) : L("6v6 {0}–{1}",String(won),String(lost)) }
 }
 
 /// One mode's totals on the profile (all heroes), each hero's time played, and its best games.
@@ -93,7 +100,8 @@ struct CareerBest: Codable, Equatable {
     let key:String
     let value:Int
     /// The records the card tells, in the order it prefers them.
-    static let told=["eliminations_most_in_game","all_damage_done_most_in_game","healing_done_most_in_game","final_blows_most_in_game",
+    /// Damage is damage to heroes; all damage (barriers too) only on a profile without it.
+    static let told=["eliminations_most_in_game","hero_damage_done_most_in_game","all_damage_done_most_in_game","healing_done_most_in_game","final_blows_most_in_game",
                      "solo_kills_most_in_game","kill_streak_best","multikill_best"]
 }
 
@@ -146,6 +154,7 @@ struct LastSession: Codable, Equatable {
         // A record beaten in either mode: the first the card prefers, at its new value.
         for key in CareerBest.told {
             let beaten=[(oldComp,newComp),(oldQuick,newQuick)].compactMap { old,new -> Int? in
+                if key == "all_damage_done_most_in_game",new.bests["hero_damage_done_most_in_game"] != nil { return nil }
                 guard let value=new.bests[key],let was=old.bests[key],was > 0,value > max(was,bests?[key] ?? 0) else { return nil }
                 return value
             }
@@ -273,6 +282,31 @@ enum OverFast {
         if let after=info["retry_after"] as? Double,after > 0 { return now.addingTimeInterval(after) }
         return now.addingTimeInterval(10*60)
     }
+    /// A player OverFast's name search lists: Blizzard's id (with its "|", ready for a path), the name, and when the
+    /// profile last changed.
+    struct Found: Equatable { let id:String;let name:String;let updated:Int? }
+    /// `/players?name=`: everyone with that name (no numbers, Blizzard's search doesn't give them). An id that isn't
+    /// Blizzard's shape (hex|hex) is dropped, so nothing odd ever goes into a path.
+    static func players(_ data:Data)->[Found] {
+        guard let json=try? JSONSerialization.jsonObject(with:data) as? [String:Any],let list=json["results"] as? [[String:Any]] else { return [] }
+        return list.compactMap { entry in
+            guard let raw=entry["player_id"] as? String,let id=raw.removingPercentEncoding,
+                  id.range(of:#"^[0-9a-fA-F]{8,64}\|[0-9a-fA-F]{8,64}$"#,options:.regularExpression) != nil,
+                  let name=entry["name"] as? String else { return nil }
+            return Found(id:id,name:name,updated:entry["last_updated_at"] as? Int)
+        }
+    }
+    /// Which of the players with this name is this Mac's: the one whose profile changed while (or just after) the game
+    /// ran here in the last two weeks, and only one. Two or none: nobody is guessed; the next session tells.
+    static func pick(_ found:[Found],name:String,runs:[PlayedRun],now:Date)->String? {
+        let recent=runs.filter { now.timeIntervalSince($0.end) < 14*86_400 }
+        let played=found.filter { player in
+            guard player.name.caseInsensitiveCompare(name) == .orderedSame,let updated=player.updated else { return false }
+            let at=Date(timeIntervalSince1970:TimeInterval(updated))
+            return recent.contains { at >= $0.start.addingTimeInterval(-60) && at <= $0.end.addingTimeInterval(3*3600) }
+        }
+        return played.count == 1 ? played[0].id : nil
+    }
     /// A self-hosted OverFast: https, or http on this Mac only, so the BattleTag never travels unencrypted.
     static func server(_ text:String)->URL? {
         guard let url=URL(string:text.trimmingCharacters(in:.whitespaces)),let host=url.host,!host.isEmpty,url.query == nil,url.fragment == nil else { return nil }
@@ -296,6 +330,9 @@ final class CareerProfile {
         case notPublic(until:Date)
         /// No player has this BattleTag (a typo, other capitals): OverFast checks again only after this.
         case notFound(until:Date)
+        /// Not found by BattleTag, and other players have the name: which one is this Mac's is told by a game played
+        /// here (OverFast.pick). Asked again at the next chance.
+        case sameName(until:Date)
         case invalidTag
         /// OverFast didn't answer usefully; the next time the game opens it is asked again.
         case unavailable
@@ -309,8 +346,9 @@ final class CareerProfile {
     typealias Fetch=(URL)->Response?
     /// One lookup in this long at most: OverFast's own cache time, so asking sooner learns nothing.
     static let fresh:TimeInterval=600
-    /// The longest wait OverFast can ask for; one further off (a clock set back) is let go.
-    static let longestWait:TimeInterval=86_400
+    /// The longest a lookup waits, whatever OverFast asks (its not-found wait grows with each miss): ten minutes. One
+    /// further off (a clock set back, or an earlier build's long wait) is let go.
+    static let longestWait:TimeInterval=600
     /// The hero list is asked for again after this (new heroes come with seasons).
     static let heroesKept:TimeInterval=7*24*3600
 
@@ -332,14 +370,21 @@ final class CareerProfile {
         var waitUntil:Date?
         var notPublic=false
         var notFound=false
+        /// Not found, with others named the same (notFound is set too).
+        var sameName=false
         var code:Int?
         /// Each best ever read (the highest, over every mode and season), so a season's lower ones aren't news.
         var bests:[String:Int]?
         /// The last whole profile looked wrong (a mode gone or emptied, Quick Play going down): kept back once.
         var doubted=false
+        /// Blizzard's id for this BattleTag, found by name when OverFast can't find the tag (another player has the
+        /// same name): asked by it from then on.
+        var blizzardID:String?
         init(player:String) { self.player=player }
+        /// What OverFast is asked by: Blizzard's id once known, else the BattleTag.
+        var address:String { blizzardID ?? player }
         /// What a wait is for.
-        func waiting(until wait:Date)->Status { notPublic ? .notPublic(until:wait) : notFound ? .notFound(until:wait) : .unavailable }
+        func waiting(until wait:Date)->Status { notPublic ? .notPublic(until:wait) : sameName && notFound ? .sameName(until:wait) : notFound ? .notFound(until:wait) : .unavailable }
         // Fields added later must be optional or have a default.
         init(from decoder:Decoder) throws {
             let kept=try decoder.container(keyedBy:CodingKeys.self)
@@ -348,8 +393,8 @@ final class CareerProfile {
             seen=value(.seen) ?? false;updated=value(.updated);modes=value(.modes) ?? [:];ranks=value(.ranks) ?? []
             season=value(.season);identity=value(.identity);last=value(.last);matches=value(.matches)
             heroes=value(.heroes) ?? [:];heroesAt=value(.heroesAt);asked=value(.asked);waitUntil=value(.waitUntil)
-            notPublic=value(.notPublic) ?? false;notFound=value(.notFound) ?? false;code=value(.code)
-            bests=value(.bests);doubted=value(.doubted) ?? false
+            notPublic=value(.notPublic) ?? false;notFound=value(.notFound) ?? false;sameName=value(.sameName) ?? false;code=value(.code)
+            bests=value(.bests);doubted=value(.doubted) ?? false;blizzardID=value(.blizzardID)
         }
     }
     private let queue=DispatchQueue(label:"org.overwatch2mac.career-profile",qos:.utility)
@@ -376,7 +421,7 @@ final class CareerProfile {
     private static func card(_ record:Record)->CareerCard? {
         guard record.seen else { return nil }
         var page=URLComponents(string:"https://overwatch.blizzard.com/en-us/career/")!
-        page.path+=record.player+"/"
+        page.path+=record.address+"/"
         return CareerCard(identity:record.identity,ranks:record.ranks,season:record.season,last:record.last,
                           hero:record.last?.hero.flatMap { record.heroes[$0] },page:page.url,totals:record.modes,heroes:record.heroes,bests:record.bests ?? [:])
     }
@@ -426,11 +471,30 @@ final class CareerProfile {
             // One pace for every BattleTag: typing one after another doesn't ask OverFast more often.
             if let until=self.pace.wait(now) { done(.busy(until:until),card());return }
             self.pace.asked(now)
-            let answer=self.fetch(base.appendingPathComponent("players/\(player)/summary"))
+            func summaryOf(_ address:String)->Response? { self.fetch(base.appendingPathComponent("players/\(address)/summary")) }
+            /// OverFast's own "not found" (not a proxy's 404).
+            func missing(_ answer:Response?)->Bool { answer.map { $0.status == 404 && OverFast.notFound($0.body,now:now) != nil } ?? false }
+            var answer=summaryOf(record.address)
+            // The id kept no longer finds anyone: the BattleTag is asked, and the name searched again below.
+            if record.blizzardID != nil,missing(answer) { record.blizzardID=nil;answer=summaryOf(player) }
+            // Not found by BattleTag: usually another player has the same name, and OverFast can't tell them apart (Blizzard's
+            // search gives no numbers). Everyone with the name is listed, and the one whose profile changed when the game
+            // ran on this Mac is asked by Blizzard's id; that id is kept, so it happens once.
+            var ambiguous=false
+            if record.blizzardID == nil,missing(answer),let name=player.split(separator:"-").first,
+               var search=URLComponents(url:base.appendingPathComponent("players"),resolvingAgainstBaseURL:false) {
+                search.queryItems=[URLQueryItem(name:"name",value:String(name))]
+                if let url=search.url,let list=self.fetch(url),list.status == 200 {
+                    let found=OverFast.players(list.body)
+                    if let id=OverFast.pick(found,name:String(name),runs:self.history.current.runs,now:now) {
+                        if let byID=summaryOf(id),byID.status == 200 { record.blizzardID=id;answer=byID }
+                    } else { ambiguous=found.contains { $0.name.caseInsensitiveCompare(String(name)) == .orderedSame } }
+                }
+            }
             // No answer at all isn't a look: Settings says so, and the next chance asks again.
             guard let answer else { finish(.unreachable,card());return }
             record.code=answer.status
-            record.asked=now;record.waitUntil=nil;record.notPublic=false;record.notFound=false
+            record.asked=now;record.waitUntil=nil;record.notPublic=false;record.notFound=false;record.sameName=false
             switch answer.status {
             case 200:
                 guard let summary=OverFast.summary(answer.body) else { finish(.unavailable,card());return }
@@ -459,7 +523,7 @@ final class CareerProfile {
                 // The profile changed: the whole of it is read, and the change is the last session. One that looks
                 // wrong is held back once; the same again becomes the new baseline, telling nothing.
                 var took=false;var baseline=false
-                if updated != record.updated,let whole=self.fetch(base.appendingPathComponent("players/\(player)")),
+                if updated != record.updated,let whole=self.fetch(base.appendingPathComponent("players/\(record.address)")),
                    whole.status == 200,let modes=OverFast.profile(whole.body) {
                     let doubtful=record.modes.isEmpty ? false : OverFast.doubtful(record.modes,modes,turned:turned)
                     if doubtful && !record.doubted { record.doubted=true }
@@ -512,13 +576,17 @@ final class CareerProfile {
             case 404:
                 // Only OverFast's own "not found" says anything about the player.
                 guard let wait=OverFast.notFound(answer.body,now:now) else { finish(.unavailable,card());return }
-                record.waitUntil=min(wait,now.addingTimeInterval(Self.longestWait))
+                // Players with the name but none to pick yet: asked again at the next chance (after the next session
+                // the right one's profile has changed), not after OverFast's hours.
+                record.waitUntil=ambiguous ? now.addingTimeInterval(Self.fresh) : min(wait,now.addingTimeInterval(Self.longestWait))
                 // A player found before (Blizzard's page failing for a while): the card keeps what it had.
                 if record.seen { finish(.unavailable,card());return }
-                record.notFound=true
-                finish(.notFound(until:record.waitUntil!),nil)
+                record.notFound=true;record.sameName=ambiguous
+                // The game closed here just now and OverFast's copy may be behind: one more look once it has caught up.
+                if ambiguous,let ended=self.history.current.runs.last?.end,now.timeIntervalSince(ended) < 3*3600 { self.catchUp=now.addingTimeInterval(1830) }
+                finish(record.waiting(until:record.waitUntil!),nil)
             case 429,503:
-                // Too many asks (OverFast's or Blizzard's): its Retry-After (a minute to a day), and nothing before.
+                // Too many asks (OverFast's or Blizzard's): its Retry-After (a minute to ten), and nothing before.
                 let after=answer.headers.first { $0.key.lowercased() == "retry-after" }.flatMap { Double($0.value) }.flatMap { $0.isFinite ? $0 : nil } ?? Self.fresh
                 record.waitUntil=now.addingTimeInterval(min(max(after,60),Self.longestWait))
                 finish(.unavailable,card())
@@ -671,10 +739,12 @@ extension CareerRank.Role {
 }
 extension LastSession {
     /// "Comp 2–1 · QP 1–0 · 1 other": short, as Discord cuts Line 2 at about 30 characters.
-    var summary:String {
+    var summary:String { summary(sixes:false) }
+    /// The same, its Competitive as 6v6 when that's all the player's Competitive is.
+    func summary(sixes:Bool)->String {
         var parts:[String]=[]
-        if competitive.played > 0 { parts.append(L("Comp {0}–{1}",String(competitive.won),String(competitive.lost))) }
-        if quickplay.played > 0 { parts.append(L("QP {0}–{1}",String(quickplay.won),String(quickplay.lost))) }
+        if competitive.played > 0 { parts.append(sixes ? competitive.sixes : competitive.comp) }
+        if quickplay.played > 0 { parts.append(quickplay.quick) }
         if parts.isEmpty { return played == 1 ? L("1 match") : L("{0} matches",String(played)) }
         if let other,other > 0 { parts.append(L("{0} other",String(other))) }
         return parts.joined(separator:" · ")

@@ -14,8 +14,9 @@ import Observation
     /// Line 2's topics, as Customize's tiles.
     enum Topic: String, CaseIterable { case highlights,moment,rank,record,hero,best,tonight,title }
     enum ImageTab: CaseIterable { case suggested,heroes,extra }
-    /// What the profile allows: its lines need it public. `missing`: no player has this BattleTag.
-    enum ProfileState { case none,hidden,missing,shown }
+    /// What the profile allows: its lines need it public. `missing`: no player has this BattleTag. `sameName`: OverFast
+    /// can't find it and others have the name; a game played here tells which is this Mac's (CareerProfile).
+    enum ProfileState { case none,hidden,missing,sameName,shown }
     /// Whether a line can say something now, and if not, why (the note after it).
     enum Availability { case ok,profile,match,news,later,locked }
 
@@ -545,7 +546,7 @@ import Observation
         switch availability {
         case .ok: return nil
         // Shown as Battle.net's mark alone (NoteMark), the words when it's pointed at.
-        case .profile: return (profileState == .hidden ? L("Profile is private") : battleTag.isEmpty ? L("Needs your BattleTag") : profileState == .missing ? L("No profile with this BattleTag") : L("Not found yet"),"simple-icons:battledotnet")
+        case .profile: return (profileState == .hidden ? L("Profile is private") : battleTag.isEmpty ? L("Needs your BattleTag") : profileState == .missing ? L("No profile with this BattleTag") : profileState == .sameName ? L("Found after your next game") : L("Not found yet"),"simple-icons:battledotnet")
         case .match: return (L("Not in a match"),"lucide:swords")
         case .news: return (L("When it happens"),"rc:live")
         case .later: return (L("After a session"),"lucide:hourglass")
@@ -590,7 +591,7 @@ import Observation
     var topicNote:String? {
         switch topic {
         case .record: return L("A day runs from four in the morning, and never has the game going on: the profile tells it after you quit.")
-        case .rank: return L("The marks show how your last session went: ↑ up a division, ↟ two or more, – no change, ↓ down, ↡ two or more down.")
+        case .rank: return L("While your last session is news, a mark shows how it went: ↑ up a division, ↟ two or more, ↓ down, ↡ two or more down.")
         default: return nil
         }
     }
@@ -675,8 +676,11 @@ import Observation
         let inputs=inputs(at:now),design=shown,turn=turn(at:now),lists=DiscordCardDesign.Shown(design,inputs,turn:turn)
         switch slot {
         case .picture:
-            guard inputs.menus else { return L("Overwatch logo") }
-            guard let pictures=design.pictures,!pictures.isEmpty else { return L("From Line 2") }
+            // What the card sends: its own list everywhere; else Line 2's in the menus and the player's icon outside them.
+            guard let pictures=design.pictures,!pictures.isEmpty else {
+                if inputs.menus { return L("From Line 2") }
+                return CardPicture.playerIcon.image(inputs,rank:design.rank,turn:turn) == nil ? L("Overwatch logo") : CardPicture.playerIcon.name
+            }
             let places=lists.picturePlaces
             return places.isEmpty ? L("Overwatch logo") : pictures[places[turn%places.count]].name
         case .badge:
@@ -701,8 +705,9 @@ import Observation
     func railCount(_ slot:Slot,at now:Date)->Int {
         let inputs=inputs(at:now),design=shown,lists=DiscordCardDesign.Shown(design,inputs,turn:0)
         switch slot {
-        case .picture: return inputs.menus ? max(1,design.pictures == nil ? lists.lineTwo.count : lists.picturePlaces.count) : 1
-        case .badge: return inputs.menus ? max(1,lists.badgePlaces.count) : 1
+        case .picture: return design.pictures != nil ? max(1,lists.picturePlaces.count) : inputs.menus ? max(1,lists.lineTwo.count) : 1
+        // The badges take turns in a match too.
+        case .badge: return max(1,lists.badgePlaces.count)
         case .lineOne: return design.lineOne.count
         case .lineTwo: return design.lineTwo.count
         default: return 1
@@ -838,11 +843,11 @@ import Observation
     /// What a card shows, under its name in My cards.
     func galleryDescription(_ item:GalleryItem)->String {
         switch item.design.id {
-        case "climber": return L("Your rank, how far you climbed this season, and your peak.")
+        case "climber": return L("Your rank, how far you’ve climbed, and your peak, from your first season with {0}.",Brand.forkName)
         case "main": return L("Your main hero: who, how long, and in which role.")
-        case "grinder": return L("This week’s record, tonight’s matches, and nights in a row.")
+        case "grinder": return L("This week’s record, tonight’s matches, and days in a row.")
         case "showoff": return L("Your career bests, one after another.")
-        case "private": return L("Tonight’s matches, nights in a row and this week’s hours, all from your Mac: no profile needed.")
+        case "private": return L("Tonight’s matches, days in a row and this week’s hours, all from your Mac: no profile needed.")
         case "default": return L("Recall picks the most interesting thing on its own: a rank change, a new best, or your last session.")
         default:
             let lines=item.design.lineTwo
@@ -933,7 +938,7 @@ extension DiscordStudio.Topic {
         case .hero: return L("Pick a hero, then what to say. “Main” is earned: it goes to your most-played hero.")
         case .best: return L("Your best games ever, from your profile.")
         case .tonight: return L("“Tonight” is tonight’s play, until four in the morning: a crash or a quick relaunch keeps counting. Recall counts it from the game’s log, so it needs no BattleTag.")
-        case .title: return L("Titles you earn from your hours. Each bar fills as you play; reach the key to unlock it.")
+        case .title: return L("Titles and facts about you. Each bar fills as you play; reach the key to unlock it.")
         }
     }
     func catalog(hero:String?,mode:RecordMode,winRate:Bool)->[CardPiece] {
@@ -941,13 +946,14 @@ extension DiscordStudio.Topic {
         case .highlights: return [.highlights]
         // "First game of the season" is retired (D8e).
         case .moment: return CardMoment.allCases.filter { $0 != .newSeason }.map { .moment($0) }
-        case .rank: return [RankLine.current,.climb,.peak,.all].map { .rank($0) }
-        case .record: return [CareerPeriod.last,.today,.week,.season,.all].map { .record($0,mode,winRate:winRate && mode != .both) }
-        case .hero: return HeroLine.allCases.map { .hero(hero,$0) }
+        case .rank: return [RankLine.current,.climb,.peak,.all].map { .rank($0) }+[.more(.seasonEnds)]
+        // Comp's all time is this season's (the profile has no other): This season only. Older cards' still read.
+        case .record: return [CareerPeriod.last,.today,.week,.season,.all].filter { !(mode == .competitive && $0 == .all) }.map { .record($0,mode,winRate:winRate && mode != .both) }
+        case .hero: return HeroLine.allCases.map { .hero(hero,$0) }+[MoreLine.weekHero,.tonightPick,.comfortPick,.cursedOn,.nextMilestone,.cheating,.duo].map { .more($0) }
         case .best: return [BestLine.eliminations,.damage,.healing,.killStreak,.multikill].map { .best($0) }
         case .tonight: return TonightLine.allCases.map { .tonight($0) }
-        // One-trick is the top of "main" now (the hero's own line), not a title of its own.
-        case .title: return TitleLine.allCases.filter { $0 != .oneTrick }.map { .title($0) }
+        // One-trick is the top of "main" now (the hero's own line), not a title of its own; Century was Hours played again.
+        case .title: return TitleLine.allCases.filter { $0 != .oneTrick && $0 != .century }.map { .title($0) }
         }
     }
 }
@@ -957,7 +963,8 @@ extension CardPiece {
         switch self {
         case .highlights: return .highlights
         case .moment,.rank(.change),.best(.new): return .moment
-        case .rank: return .rank
+        case .rank,.more(.seasonEnds): return .rank
+        case .more: return .hero
         case .record: return .record
         case .hero: return .hero
         case .best: return .best
@@ -991,8 +998,8 @@ extension CardPiece {
             let season=L("This season")
             switch line {
             case .current: return Words(L("Rank"),L("Your rank, and how last session moved it"),period:season)
-            case .climb: return Words(L("Climb"),L("How far you climbed this season"),period:season)
-            case .peak: return Words(L("Peak"),L("Your best rank this season"),period:season)
+            case .climb: return Words(L("Climb"),L("How far you’ve climbed this season, or since {0} started",Brand.forkName),period:season)
+            case .peak: return Words(L("Peak"),L("Your best rank this season, when it isn’t your rank now"),period:season)
             case .all: return Words(L("All ranks"),L("Your rank in every role"),period:season)
             case .change: return Words(L("Rank news"),L("Only when your rank moves"),period:season)
             }
@@ -1030,8 +1037,8 @@ extension CardPiece {
             }
         case .tonight(let line):
             switch line {
-            case .matches: return Words(L("Match count"),L("Matches tonight, or today before five"),period:L("Tonight"))
-            case .nights: return Words(L("Nights in a row"),L("Days in a row you’ve played"))
+            case .matches: return Words(L("Match count"),L("Matches today, or tonight after 5 pm"),period:L("Tonight"))
+            case .nights: return Words(L("Days in a row"),L("Days in a row you’ve played"))
             case .week: return Words(L("Hours this week"),L("Hours played this week"),period:L("This week"))
             }
         case .title(let line):
@@ -1045,6 +1052,17 @@ extension CardPiece {
             case .century: return Words(L("Century"),L("Earned at 100 hours"))
             case .cardboardSupport: return Words(L("Cardboard Support"),L("Support main who deals more damage than healing"))
             }
+        case .more(let line):
+            switch line {
+            case .weekHero: return Words(L("This week’s hero"),L("Your most-played hero this week, and its hours"),period:L("This week"))
+            case .comfortPick: return Words(L("Comfort pick"),L("Your best win rate on a hero (10+ games)"))
+            case .cursedOn: return Words(L("Cursed on"),L("Your worst win rate on a hero, under 45% (10+ games)"))
+            case .nextMilestone: return Words(L("Next milestone"),L("Hours to a hero’s next milestone, within 15"))
+            case .tonightPick: return Words(L("Tonight’s pick"),L("The hero you played most tonight"),period:L("Tonight"))
+            case .cheating: return Words(L("Cheating on your main"),L("When this week’s most-played hero isn’t your main"),period:L("This week"))
+            case .duo: return Words(L("Hero duo"),L("Your two most-played heroes"))
+            case .seasonEnds: return Words(L("Season countdown"),L("The season’s last 7 days"))
+            }
         }
     }
     /// Lines that need the profile (all but Dynamic, Tonight and a comeback).
@@ -1057,10 +1075,12 @@ extension CardPiece {
     /// What Recall builds as it goes: the hours it counts, and lines learnt from fewer than ten sessions so far.
     func learning(_ i:CardInputs)->String? {
         switch self {
-        case .hero(_,.hours),.hero(_,.main),.hero(_,.role),.title(.hours),.title(.century),.title(.roleMain),.title(.flex),.title(.oneTrick),.title(.cardboardSupport):
+        case .hero(_,.hours),.hero(_,.main),.hero(_,.role),.title(.hours),.title(.century),.title(.roleMain),.title(.flex),.title(.oneTrick),.title(.cardboardSupport),
+             .more(.nextMilestone),.more(.duo):
             guard i.profile != nil,let hours=i.history.hours,!hours.heroes.isEmpty else { return nil }
-            return L("Counted by Recall since {0}",hours.since.formatted(.dateTime.month(.abbreviated).day()))
-        case .record(.today,_,_),.record(.week,_,_),.record(.season,_,_),.rank(.climb),.rank(.peak),.tonight(.nights),.tonight(.week):
+            return L("Counted by {0} since {1}",Brand.forkName,hours.since.formatted(.dateTime.month(.abbreviated).day()))
+        case .record(.today,_,_),.record(.week,_,_),.record(.season,_,_),.rank(.climb),.rank(.peak),.tonight(.nights),.tonight(.week),
+             .more(.weekHero),.more(.tonightPick),.more(.cheating):
             let seen=i.history.runs.count
             guard seen < 10 else { return nil }
             return seen == 1 ? L("Learning · 1 session so far") : L("Learning · {0} sessions so far",String(seen))

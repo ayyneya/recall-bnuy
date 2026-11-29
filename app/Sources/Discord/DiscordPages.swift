@@ -26,6 +26,7 @@ struct ProfilePage: View {
                 }.padding(.leading,14).padding(.trailing,8).padding(.top,-4).popIn(0.28).transition(.identity)
             }
             if state == .hidden && !studio.battleTag.isEmpty { privateNotice }
+            if state == .sameName && !studio.battleTag.isEmpty { sameNameNotice }
             SectionLabel(text:state == .shown ? L("WHAT RECALL READS") : state == .hidden ? L("WHAT IT WOULD READ") : L("WHAT IT CAN READ"))
             ScrollView { factList }.scrollIndicators(.never)
                 .background(DiscordColors.surface,in:RoundedRectangle(cornerRadius:16))
@@ -83,6 +84,20 @@ struct ProfilePage: View {
         .background(DiscordColors.surface,in:RoundedRectangle(cornerRadius:16))
         .overlay { RoundedRectangle(cornerRadius:16).strokeBorder(studio.tagError ? Color.rgb(255,99,88).opacity(0.7) : DiscordColors.pick.opacity(0.55),lineWidth:1) }
         .popIn(0.28).transition(.identity)
+    }
+    /// Other players have the name: what happens next, and what keeps the profile from showing.
+    private var sameNameNotice:some View {
+        HStack(alignment:.top,spacing:10) {
+            DesignIcon("lucide:hourglass",size:15).foregroundStyle(DiscordColors.pair((255,200,120),(170,100,0))).padding(.top,1)
+            VStack(alignment:.leading,spacing:3) {
+                Text(L("Other players have this name")).designFont(12,.semibold,line:12*1.45).foregroundStyle(DiscordColors.body)
+                Text(L("OverFast can’t tell from the BattleTag which one is you, so Recall finds you by your games on this Mac. Play one match with the card on, then quit Overwatch as usual: about 12 minutes later Recall looks again, sometimes up to half an hour. Nothing needs restarting, and it happens once. If Recall is closed by then, it looks when Recall or Overwatch next opens. Playing on another PC or a console after this Mac delays it until your next game here."))
+                    .foregroundStyle(DiscordColors.ink(0.65)).cssLines(NSFont.systemFont(ofSize:12),12*1.45,wraps:true).fixedSize(horizontal:false,vertical:true)
+            }.font(LauncherStyle.font(12))
+        }
+        .padding(.horizontal,14).padding(.vertical,12).frame(maxWidth:.infinity,alignment:.leading)
+        .background(Color.rgb(255,196,92).opacity(0.08),in:RoundedRectangle(cornerRadius:14))
+        .overlay { RoundedRectangle(cornerRadius:14).strokeBorder(Color.rgb(255,196,92).opacity(0.18),lineWidth:1) }
     }
     private var privateNotice:some View {
         HStack(alignment:.top,spacing:10) {
@@ -219,7 +234,7 @@ private struct FactRow: View {
                         } else {
                             HStack(spacing:4) {
                                 if studio.profileState == .hidden { DesignIcon("lucide:lock",size:11) }
-                                Text(studio.profileState == .hidden ? L("Hidden by Overwatch") : studio.battleTag.isEmpty ? L("Needs your BattleTag") : studio.profileState == .missing ? L("No profile with this BattleTag") : L("Not found yet")).designFont(11.5)
+                                Text(studio.profileState == .hidden ? L("Hidden by Overwatch") : studio.battleTag.isEmpty ? L("Needs your BattleTag") : studio.profileState == .missing ? L("No profile with this BattleTag") : studio.profileState == .sameName ? L("Found after your next game") : L("Not found yet")).designFont(11.5)
                             }.foregroundStyle(DiscordColors.ink(0.4))
                         }
                     }
@@ -521,7 +536,7 @@ extension DiscordStudio {
     }
     /// When Look again can learn something: ten minutes after the last look, or after OverFast's wait; nil when now.
     func lookAgainReady(_ now:Date)->Date? {
-        let ready=profileState == .hidden || profileState == .missing || busy ? lookAgainAt : offline ? nil : lookedUp.map { $0.addingTimeInterval(CareerProfile.fresh) }
+        let ready=profileState == .hidden || profileState == .missing || profileState == .sameName || busy ? lookAgainAt : offline ? nil : lookedUp.map { $0.addingTimeInterval(CareerProfile.fresh) }
         return ready.flatMap { $0 > now ? $0 : nil }
     }
     var profileStatus:String {
@@ -533,6 +548,7 @@ extension DiscordStudio {
             return ago.map { L("Private profile · looked up {0}",$0) } ?? L("Private profile")
         case .shown: return ago.map { L("Public profile · looked up {0}",$0) } ?? L("Public profile")
         case .missing: return ago.map { L("No profile with this BattleTag · looked up {0}",$0) } ?? L("No profile with this BattleTag")
+        case .sameName: return ago.map { L("Other players have this name · looked up {0}",$0) } ?? L("Other players have this name")
         case .none:
             if busy { return L("Too many lookups · try again in a moment") }
             if offline { return L("OverFast didn’t answer · Recall asks again later") }
@@ -559,7 +575,7 @@ extension DiscordStudio {
                                   "↓":DiscordColors.warning,"↡":DiscordColors.warning]
         let ranks=inputs.allRanks.map { item in
             let arrow=inputs.arrow(item.rank)
-            return ProfileFact.Fact(text:item.rank.role.label,mark:arrow,markColor:marks[arrow],after:item.rank.name)
+            return ProfileFact.Fact(text:item.rank.role.label,mark:arrow,markColor:arrow.flatMap { marks[$0] },after:item.rank.name)
         }
         func tally(_ t:Tally?)->String? { t.flatMap { $0.played > 0 ? L("{0}–{1}",String($0.won),String($0.lost)) : nil } }
         var records:[ProfileFact.Fact]=[]
@@ -592,7 +608,7 @@ extension DiscordStudio {
         if let title=card?.identity?.title { identity.append(.init(text:title,sub:L("title"))) }
         let sample={ (piece:CardPiece) in piece.text(inputs,rank:self.design.rank) }
         return [ProfileFact(icon:"ph:medal-fill",name:L("Ranks"),places:[L("Line 2"),L("Badge")],facts:ranks.isEmpty ? [.init(text:L("No rank this season"))] : ranks,
-                            legend:L("Since your last session: ↑ up a division, ↟ two or more, – no change, ↓ down."),sample:sample(.rank(.current))),
+                            legend:L("While your last session is news: ↑ up a division, ↟ two or more, ↓ down."),sample:sample(.rank(.current))),
                 ProfileFact(icon:"ph:sword-fill",name:L("Records"),places:[L("Line 2")],facts:records.isEmpty ? [.init(text:L("No games yet"))] : records,sample:sample(.record(.week,.competitive,winRate:false))),
                 ProfileFact(icon:"rc:user-fill",name:L("Heroes and hours"),places:[L("Image"),L("Line 2")],facts:heroes.isEmpty ? [.init(text:L("No heroes yet"))] : heroes,
                             counted:counted,sample:sample(.hero(nil,.hours))),

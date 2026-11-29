@@ -130,6 +130,8 @@ struct CardStage: View {
                 }
             }
         }
+        // The chips and Example data sit on the stage, dark in Light too (the card follows the Mac).
+        .environment(\.colorScheme,.dark)
         .overlay(alignment:studio.device == .phone ? .bottom : .bottomLeading) {
             if !home && studio.usesExample && !studio.gallery {
                 Text(L("Example data")).designFont(11,.bold).foregroundStyle(DiscordColors.pair((255,200,130),(160,84,0)))
@@ -138,6 +140,7 @@ struct CardStage: View {
                     .transition(.atOnce)
             }
         }
+        .environment(\.colorScheme,.dark)
         .animation(.curve(.out,0.52),value:studio.gallery)
         .animation(.easeOut(duration:0.3),value:studio.device)
     }

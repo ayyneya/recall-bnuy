@@ -39,8 +39,21 @@ extension CardInputs {
     var name:String? { profile?.identity?.name ?? tagName }
     /// The latest change while it is news (until a game opens after the one it came from).
     var news:ProfileChange? { profile == nil ? nil : history.news(before:launched,calendar:calendar) }
-    /// The ranks the card may show: none once the last look is too old for the matches played since.
-    var ranks:[CareerRank] { profile != nil && !history.rankStale(now:now) ? profile!.ranks : [] }
+    /// The ranks the card may show: none once the last look is too old for the matches played since, or once the next
+    /// season began and the profile still has the last one's.
+    var ranks:[CareerRank] { profile != nil && !history.rankStale(now:now) && !seasonTurned ? profile!.ranks : [] }
+    /// The season the profile (or else the history) is in.
+    var season:Int? { profile?.season ?? history.season }
+    /// The next season began (CareerHistory.seasonStarts) and the profile hasn't caught up: its ranks and Competitive
+    /// totals are last season's.
+    var seasonTurned:Bool { season.flatMap { CareerHistory.seasonStarts[$0+1] }.map { now >= $0 } ?? false }
+    /// When this season ends (the next one's start), while that's ahead.
+    var seasonEnds:Date? { season.flatMap { CareerHistory.seasonStarts[$0+1] }.flatMap { $0 > now ? $0 : nil } }
+    /// The profile's Competitive is all 6v6 (its only rank is 6v6's): its records say so, as the rank does. With 5v5
+    /// ranks too it is one record of both, "Comp".
+    var sixes:Bool { let ranks=profile?.ranks ?? [];return !ranks.isEmpty && ranks.allSatisfy { $0.role == .open } }
+    /// A Competitive record's words: "Comp 12–9", or "6v6 12–9".
+    func comp(_ t:Tally)->String { sixes ? t.sixes : t.comp }
     /// The last session and its hero, gone with the ranks: matches played since the last look make them old news.
     var last:LastSession? { history.rankStale(now:now) || history.changes.last.map({ history.lumped($0,calendar:calendar) }) == true ? nil : profile?.last }
     var lastHero:CareerHero? { last == nil ? nil : profile?.hero }
@@ -56,24 +69,27 @@ extension CardInputs {
     var allRanks:[(rank:CareerRank,text:String)] {
         ranks.sorted { CareerRank.Role.allCases.firstIndex(of:$0.role)! < CareerRank.Role.allCases.firstIndex(of:$1.role)! }.map { ($0,rankText($0)) }
     }
-    /// ↑ up a division, ↟ two or more, ↓ and ↡ down, – the same: what the last session did to this role.
-    func arrow(_ rank:CareerRank)->String {
-        guard let change=history.changes.last else { return "–" }
+    /// ↑ up a division, ↟ two or more, ↓ and ↡ down: what the last session did to this role, while it's news. No mark
+    /// when it didn't move, has no earlier rank, or the news is old.
+    func arrow(_ rank:CareerRank)->String? {
+        guard let change=news else { return nil }
         let steps:Int
         if let moves=change.moves { steps=moves[rank.role.rawValue] ?? 0 }
         else {
-            guard let moved=change.session.rank,moved.role == rank.role else { return "–" }
+            guard let moved=change.session.rank,moved.role == rank.role else { return nil }
             steps=change.steps ?? (change.session.promoted ? 1 : -1)
         }
-        return steps >= 2 ? "↟" : steps == 1 ? "↑" : steps == -1 ? "↓" : steps <= -2 ? "↡" : "–"
+        return steps >= 2 ? "↟" : steps == 1 ? "↑" : steps == -1 ? "↓" : steps <= -2 ? "↡" : nil
     }
     func rankText(_ rank:CareerRank)->String {
         // One phrase per role, so it never shares a key with the same words elsewhere.
+        // No mark: the role's own word and the rank ("Tank Emerald 1").
+        guard let arrow=arrow(rank) else { return L("{0} {1}",rank.role.label,rank.name) }
         switch rank.role {
-        case .tank: return L("Tank {0} {1}",arrow(rank),rank.name)
-        case .damage: return L("Damage {0} {1}",arrow(rank),rank.name)
-        case .support: return L("Support {0} {1}",arrow(rank),rank.name)
-        case .open: return L("6v6 {0} {1}",arrow(rank),rank.name)
+        case .tank: return L("Tank {0} {1}",arrow,rank.name)
+        case .damage: return L("Damage {0} {1}",arrow,rank.name)
+        case .support: return L("Support {0} {1}",arrow,rank.name)
+        case .open: return L("6v6 {0} {1}",arrow,rank.name)
         }
     }
 
@@ -89,12 +105,16 @@ extension CardInputs {
     var topHeroes:[String] { heroTime.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key) }
     func heroName(_ key:String)->String { profile?.heroes[key]?.name ?? CareerHero.name(key) }
     /// Daytime (four in the morning to five in the afternoon): "today", else "tonight".
-    var daytime:Bool { (4..<17).contains(calendar.component(.hour,from:now)) }
+    var daytime:Bool { isDaytime(now) }
+    func isDaytime(_ date:Date)->Bool { (4..<17).contains(calendar.component(.hour,from:date)) }
+    /// Tonight's play began in the daytime (an afternoon session, or the game opened then): its matches are "today's".
+    var playDaytime:Bool { daytime || isDaytime(history.earlierTonight(before:launched,calendar:calendar).first ?? launched) }
     /// When something was, as friends read it: earlier today or tonight, last night, or a weekday; nil after a week.
     func when(_ date:Date)->String? {
         guard let that=calendar.date(from:CareerHistory.night(date,calendar)),let tonight=calendar.date(from:CareerHistory.night(now,calendar)) else { return nil }
         switch calendar.dateComponents([.day],from:that,to:tonight).day ?? 99 {
-        case 0: return daytime ? L("Earlier today") : L("Earlier tonight")
+        // By when it was: an afternoon session read in the evening is "today", not "tonight".
+        case 0: return isDaytime(date) ? L("Earlier today") : L("Earlier tonight")
         case 1: return L("Last night")
         case 2...6: return that.formatted(Date.FormatStyle(calendar:calendar).weekday(.wide).locale(CardWords.locale))
         default: return nil
@@ -106,11 +126,35 @@ extension CardInputs {
         guard let at=history.changes.last?.at else { return L("Last · {0}",body) }
         return when(at).map { L("{0} · {1}",$0,body) }
     }
-    /// Matches tonight: this run's, and the runs just before it the same night (a crash, a relaunch).
-    var tonight:Int { matches+history.joined(before:launched,calendar:calendar) }
-    /// The profile's Competitive totals are this season's: it has a rank now.
-    var compThisSeason:Bool { !(profile?.ranks.isEmpty ?? true) }
+    /// Matches tonight: this run's and every run before it the same night (from 4 am).
+    var tonight:Int { matches+history.earlierTonight(before:launched,calendar:calendar).matches }
+    /// The profile's Competitive totals are this season's: it has a rank now, and the season isn't one Recall has known
+    /// for over ten weeks (seasons are shorter: the player stopped, and the totals are an older season's).
+    var compThisSeason:Bool { !(profile?.ranks.isEmpty ?? true) && !seasonOver && !seasonTurned }
+    /// Ranks to show, but they're last season's: the new season's aren't placed yet.
+    var newSeasonUnplaced:Bool { seasonTurned && !(profile?.ranks.isEmpty ?? true) && !history.rankStale(now:now) }
+    /// The day Recall first saw this season ("Nov 3"), for a climb and peak in a season it didn't see begin.
+    var seenSince:String? { history.seasonSeen.map { $0.formatted(Date.FormatStyle(calendar:calendar,timeZone:calendar.timeZone).month(.abbreviated).day().locale(CardWords.locale)) } }
+    var seasonOver:Bool { history.seasonSeen.map { now.timeIntervalSince($0) > 70*86_400 } ?? false }
     func hours(_ seconds:Int)->String { seconds >= 3600 ? L("{0}h",count(seconds/3600)) : L("{0}m",String(max(1,seconds/60))) }
+    /// The hours are Recall's own count (HeroHours), not the profile's totals.
+    var hoursCounted:Bool { profile != nil && !(history.hours?.heroes.isEmpty ?? true) }
+    /// Each hero's games over both modes, for its win rate.
+    func heroGames(_ hero:String)->Tally { modes.compactMap { $0.heroGames?[hero] }.reduce(Tally(),+) }
+    /// The heroes with ten games or more (Competitive and Quick Play together), and their win rates, best first.
+    var heroRates:[(hero:String,rate:Double,games:Tally)] {
+        let all=Set(modes.flatMap { ($0.heroGames ?? [:]).keys })
+        return all.map { ($0,heroGames($0)) }.filter { $0.1.played >= 10 }
+            .map { (hero:$0.0,rate:Double($0.1.won)/Double($0.1.played),games:$0.1) }
+            .sorted { $0.rate != $1.rate ? $0.rate > $1.rate : $0.hero < $1.hero }
+    }
+    /// The most-played hero over a period's changes, and its time (one minute at least).
+    func periodHero(_ period:CareerPeriod)->(hero:String,time:Int)? {
+        guard profile != nil else { return nil }
+        let time=history.heroTime(period,now:now,calendar:calendar)
+        guard let top=time.sorted(by:{ $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }).first,top.value >= 60 else { return nil }
+        return (top.key,top.value)
+    }
     /// A count as the card writes numbers ("1,204").
     func count(_ number:Int)->String { number.formatted(.number.locale(CardWords.locale)) }
     /// A win rate that never contradicts its record: no "100%" with a loss, no "0%" with a win.
@@ -156,15 +200,19 @@ extension CardInputs {
         // Auto: the next division above the rank, in the menus only (in a match it would read as this match's).
         case (.rank,_): filled=menus ? rank(choice).flatMap { CareerRank.divisions.firstIndex(of:$0.division) }.flatMap { $0+1 < CareerRank.divisions.count ? CareerRank.name(CareerRank.divisions[$0+1]) : nil } : nil
         case (.role,.role(let role)): filled=role.label
-        case (.role,_): filled=[CareerRank.Role.tank,.damage,.support].filter { share($0) > 0 }.max { share($0) < share($1) }?.label
+        case (.role,_):
+            let played=[CareerRank.Role.tank,.damage,.support].filter { share($0) > 0 }
+            // Off-role is the least played of the roles played, never the main (nor the only one).
+            if phrase.words == .offRole { filled=played.count > 1 ? played.min { share($0) < share($1) }?.label : nil }
+            else { filled=played.max { share($0) < share($1) }?.label }
         }
         guard let filled else { return nil }
         switch phrase.words {
         case .roadTo: return L("Road to {0}",filled)
         case .grindingTo: return L("Grinding to {0}",filled)
-        case .learning: return L("Learning {0}",filled)
+        // Practicing is Learning now (merged): an older card's says Learning.
+        case .learning,.practicing: return L("Learning {0}",filled)
         case .maining: return L("Maining {0}",filled)
-        case .practicing: return L("Practicing {0}",filled)
         case .rolePlayer: return L("{0} player",filled)
         case .climbingIn: return L("Climbing in {0}",filled)
         case .offRole: return L("Off-role {0}",filled)
@@ -172,10 +220,20 @@ extension CardInputs {
         case .chillNight: return L("Chill night")
         case .tryhard: return L("Tryhard mode")
         case .warmingUp: return L("Warming up")
-        case .oneMore: return L("One more game")
-        case .lastGame: return L("Last game")
+        // Retired: an older card's shows the name in their place.
+        case .oneMore,.lastGame: return nil
         case .withFriends: return L("With friends")
         case .soloQueue: return L("Solo queue")
+        case .healBot: return L("Heal bot")
+        case .pocketMercy: return L("Pocket Mercy")
+        case .eloHell: return L("Elo hell resident")
+        case .hardstuck: return L("Hardstuck")
+        case .feeder: return L("Feeder")
+        case .enjoyer: return L("{0} enjoyer",filled)
+        case .apologist: return L("{0} apologist",filled)
+        case .orNothing: return L("{0} or nothing",filled)
+        case .fearMy: return L("Fear my {0}",filled)
+        case .bannedFrom: return L("Banned from {0}",filled)
         }
     }
 
@@ -203,6 +261,7 @@ extension CardPiece {
         case .best(let line): return "best."+line.rawValue
         case .tonight(let line): return "tonight."+line.rawValue
         case .title(let line): return "title."+line.rawValue
+        case .more(let line): return "more."+line.rawValue
         }
     }
     /// A key kept by an earlier build ("title(Recall.TitleLine.flex)") in today's form; only titles were unlocked then.
@@ -219,7 +278,7 @@ extension CardPiece {
     }
     var safeInMatch:Bool {
         switch self {
-        case .highlights,.hero,.tonight,.title: return true
+        case .highlights,.hero,.tonight,.title,.more: return true
         default: return false
         }
     }
@@ -241,13 +300,20 @@ extension CardPiece {
             }
         case .rank(let line):
             switch line {
-            case .current: return i.rank(choice).map(i.rankText)
+            // The next season began and the profile still has the last one's ranks: not placed yet.
+            case .current: return i.newSeasonUnplaced ? L("New season · not placed yet") : i.rank(choice).map(i.rankText)
             case .climb:
-                // Only a climb: below the season's first rank it skips its turn.
+                // Only a climb: below the season's first rank it skips its turn. The season's first rank when Recall saw
+                // the season begin; else the first Recall saw, with its date.
                 guard let now=i.rank(choice),let first=i.history.first(now.role),now.standing > first.standing else { return nil }
-                return L("{0} → {1} this season",first.name,now.name)
-            case .peak: return i.rank(choice).flatMap { i.history.peak($0.role) }.map { L("Season peak: {0}",$0.name) }
-            case .all: return i.allRanks.isEmpty ? nil : i.allRanks.map(\.text).joined(separator:" · ")
+                if i.history.seasonFollows { return L("{0} → {1} this season",first.name,now.name) }
+                return i.seenSince.map { L("{0} → {1} since {2}",first.name,now.name,$0) }
+            // Likewise the peak (a season joined partway may have had a higher one before); none when it is the rank now.
+            case .peak:
+                guard let now=i.rank(choice),let peak=i.history.peak(now.role),peak.standing != now.standing else { return nil }
+                if i.history.seasonFollows { return L("Season peak: {0}",peak.name) }
+                return i.seenSince.map { L("Peak since {0}: {1}",$0,peak.name) }
+            case .all: return i.newSeasonUnplaced ? L("New season · not placed yet") : i.allRanks.isEmpty ? nil : i.allRanks.map(\.text).joined(separator:" · ")
             case .change: return CardPiece.moment(.rankChange).text(i,rank:choice)
             }
         case .record(let period,let mode,let winRate):
@@ -257,17 +323,23 @@ extension CardPiece {
             case .last: games=i.last
             // The profile's Competitive is the latest season played: only this season's while it has a rank.
             case .all: games=i.profile.map { LastSession(competitive:i.compThisSeason ? $0.totals["competitive"]?.games ?? Tally() : Tally(),quickplay:$0.totals["quickplay"]?.games ?? Tally()) }
-            // A season Recall has known for over ten weeks is one the player stopped playing: its sessions span several.
-            case .season where i.history.seasonSeen.map({ i.now.timeIntervalSince($0) > 70*86_400 }) ?? true: games=nil
+            // This season: Competitive is the profile's own (it's the season's while there's a rank). Quick Play's profile
+            // is all time, so its season is what Recall added up: only when it saw the season begin, and not for a season
+            // known over ten weeks (one the player stopped playing).
+            case .season:
+                let comp=i.compThisSeason ? i.profile?.totals["competitive"]?.games : nil
+                let whole=i.history.seasonFollows && i.history.seasonSeen != nil && !i.seasonOver && !i.seasonTurned
+                let quick=whole && i.profile != nil ? i.history.session(.season,now:i.now,calendar:i.calendar)?.quickplay : nil
+                games=comp == nil && quick == nil ? nil : LastSession(competitive:comp ?? Tally(),quickplay:quick ?? Tally())
             default: games=i.profile == nil ? nil : i.history.session(period,now:i.now,calendar:i.calendar)
             }
             guard let games else { return nil }
-            func tally(_ t:Tally,_ short:(String,String)->String)->String? {
+            func tally(_ t:Tally,_ short:(Tally)->String)->String? {
                 guard t.played > 0 else { return nil }
                 let rate=winRate && mode != .both ? " · "+L("{0}%",CardInputs.rate(t)) : ""
-                return short(String(t.won),String(t.lost))+rate
+                return short(t)+rate
             }
-            let comp=tally(games.competitive) { L("Comp {0}–{1}",$0,$1) },quick=tally(games.quickplay) { L("QP {0}–{1}",$0,$1) }
+            let comp=tally(games.competitive,i.comp),quick=tally(games.quickplay,\.quick)
             var body:String?
             switch mode {
             case .competitive: body=comp
@@ -280,10 +352,16 @@ extension CardPiece {
             // Today's never has the game going on (the profile tells it after the game closes): "earlier".
             switch period {
             case .last: return i.lastSession(body)
-            case .today: return L("{0} · {1}",i.daytime ? L("Earlier today") : L("Earlier tonight"),body)
-            case .week: return L("Week · {0}",body)
+            // Named by when today's first session was (an afternoon's is "today" in the evening too).
+            case .today:
+                let first=i.history.changes.first { CareerHistory.night($0.at,i.calendar) == CareerHistory.night(i.now,i.calendar) }?.at ?? i.now
+                return L("{0} · {1}",i.isDaytime(first) ? L("Earlier today") : L("Earlier tonight"),body)
+            case .week: return L("This week · {0}",body)
             case .season: return L("This season · {0}",body)
-            case .all: return mode == .competitive ? L("This season · {0}",body) : mode == .quickPlay ? L("All time · {0}",body) : L("Overall · {0}",body)
+            // The profile's Competitive is this season's and its Quick Play all time: both modes say which is which.
+            case .all:
+                if mode == .both { return [comp.map { L("This season · {0}",$0) },quick.map { L("All time · {0}",$0) }].compactMap { $0 }.joined(separator:" · ").nilIfEmpty }
+                return mode == .competitive ? L("This season · {0}",body) : L("All time · {0}",body)
             }
         case .hero(let key,let line):
             guard let hero=key ?? i.topHeroes.first,let time=i.heroTime[hero],time >= 60 else { return nil }
@@ -293,7 +371,8 @@ extension CardPiece {
             case .main:
                 guard hero == i.topHeroes.first else { return nil }
                 return Double(time) > Double(i.heroTime.values.reduce(0,+))*0.5 ? L("{0} one-trick",name) : L("{0} main",name)
-            case .hours: return L("{0} · {1}",name,i.hours(time))
+            // Recall's own count says so ("tracked"): the profile has only part of the play.
+            case .hours: return i.hoursCounted ? L("{0} · {1} tracked",name,i.hours(time)) : L("{0} · {1}",name,i.hours(time))
             case .role:
                 let rest="\(name) \(i.hours(time))"
                 switch i.profile?.heroes[hero]?.role {
@@ -304,9 +383,12 @@ extension CardPiece {
                 }
             case .winRate:
                 // Under ten games a rate says little: the record itself; past that, the rate and how many games.
-                let games=i.modes.compactMap { $0.heroGames?[hero] }.reduce(Tally(),+)
+                let games=i.heroGames(hero)
                 guard games.played > 0 else { return nil }
-                if games.played < 10 { return L("{0} · {1}–{2}",name,String(games.won),String(games.lost)) }
+                // With its draws, so the record adds up to the games played.
+                if games.played < 10 {
+                    return games.drawn > 0 ? L("{0} · {1}–{2}–{3}",name,String(games.won),String(games.lost),String(games.drawn)) : L("{0} · {1}–{2}",name,String(games.won),String(games.lost))
+                }
                 return L("{0} · {1}% wins in {2} games",name,CardInputs.rate(games),i.count(games.played))
             }
         case .best(let line):
@@ -314,7 +396,7 @@ extension CardPiece {
             guard let value=line.value(i) else { return nil }
             let number=value.formatted(.number.locale(CardWords.locale))
             switch line {
-            case .eliminations: return L("Best: {0} elims in a game",number)
+            case .eliminations: return L("Best: {0} elims",number)
             case .damage: return L("Best: {0} damage",number)
             case .healing: return L("Best: {0} healing",number)
             case .killStreak: return L("Best: {0} kill streak",number)
@@ -326,28 +408,33 @@ extension CardPiece {
             case .matches:
                 // In a match, which match it is; in the menus, how many there were. "Today" in the daytime.
                 let count=i.tonight
-                if i.inMatch { return count > 0 ? (i.daytime ? L("Match {0} today",String(count)) : L("Match {0} tonight",String(count))) : nil }
-                if i.daytime { return count == 1 ? L("1 match today") : count > 1 ? L("{0} matches today",String(count)) : nil }
+                if i.inMatch { return count > 0 ? (i.playDaytime ? L("Match {0} today",String(count)) : L("Match {0} tonight",String(count))) : nil }
+                if i.playDaytime { return count == 1 ? L("1 match today") : count > 1 ? L("{0} matches today",String(count)) : nil }
                 return count == 1 ? L("1 match tonight") : count > 1 ? L("{0} matches tonight",String(count)) : nil
             case .nights:
                 let nights=i.history.nightsInARow(now:i.now,playing:true,since:i.launched,calendar:i.calendar)
                 // No streak: how many of the last seven nights had a game, from three.
                 if nights < 2 {
                     let played=i.history.nightsPlayed(of:7,now:i.now,playing:true,since:i.launched,calendar:i.calendar)
-                    return played >= 3 ? L("{0} of the last 7 nights",String(played)) : nil
+                    return played >= 3 ? L("{0} of the last 7 days",String(played)) : nil
                 }
-                let ordinal=NumberFormatter();ordinal.numberStyle = .ordinal;ordinal.locale=CardWords.locale
-                return L("{0} night in a row",ordinal.string(from:NSNumber(value:nights)) ?? String(nights))
+                // Days, not nights: an afternoon's play counts too.
+                return L("{0} days in a row",String(nights))
             case .week:
                 let time=i.history.playedThisWeek(now:i.now,current:i.launched,sleeping:i.slept,calendar:i.calendar)
-                return time >= 3600 ? L("Week · {0} played",i.hours(Int(time))) : nil
+                return time >= 3600 ? L("This week · {0} played",i.hours(Int(time))) : nil
             }
         case .title(let line):
             guard i.profile != nil else { return nil }
             let total=i.heroTime.values.reduce(0,+)/3600
             switch line {
             case .endorsement: return i.profile?.identity?.endorsement.map { L("Endorsement {0}",String($0)) }
-            case .hours: return total >= 1 ? L("{0}h in Overwatch",i.count(total)) : nil
+            // Recall's own count says so; the short form when the long one would pass about 30 characters.
+            case .hours:
+                guard total >= 1 else { return nil }
+                guard i.hoursCounted else { return L("{0}h in Overwatch",i.count(total)) }
+                let long=L("{0}h tracked by {1}",i.count(total),Brand.forkName)
+                return long.count > 30 ? L("{0}h tracked",i.count(total)) : long
             case .roleMain: return Self.roleMain(i)
             case .flex: return [.tank,.damage,.support].allSatisfy { i.share($0) >= 0.2 } ? L("Flex player") : nil
             case .oneTrick:
@@ -356,6 +443,54 @@ extension CardPiece {
             case .century: return total >= 100 ? L("{0} hours in",i.count(total/100*100)) : nil
             case .cardboardSupport: return Self.cardboard(i).earned ? L("Cardboard Support") : nil
             }
+        case .more(let line): return Self.more(line,i)?.text
+        }
+    }
+
+    /// The newer lines' words and the hero each is about (whose picture it brings); nil with nothing true to say.
+    static func more(_ line:MoreLine,_ i:CardInputs)->(text:String,hero:String?)? {
+        guard i.profile != nil else { return nil }
+        switch line {
+        case .weekHero:
+            guard let week=i.periodHero(.week) else { return nil }
+            return (L("{0} this week · {1}",i.heroName(week.hero),i.hours(week.time)),week.hero)
+        // Ten games or more on each, both modes: the best rate, and the worst while it's under 45%.
+        case .comfortPick:
+            guard let best=i.heroRates.first,best.rate >= 0.5 else { return nil }
+            return (L("Comfort pick: {0} · {1}%",i.heroName(best.hero),CardInputs.rate(best.games)),best.hero)
+        case .cursedOn:
+            guard let worst=i.heroRates.last,worst.rate < 0.45 else { return nil }
+            return (L("Cursed on {0} · {1}%",i.heroName(worst.hero),CardInputs.rate(worst.games)),worst.hero)
+        // The nearest milestone (10, 25, 50, 100, then every hundred hours) any hero is within 15 hours of.
+        case .nextMilestone:
+            let next=i.heroTime.compactMap { hero,seconds -> (hero:String,hours:Int,left:Int)? in
+                let at=seconds/3600
+                guard let mark=(at+1...at+16).first(where:ProfileChange.isMilestone) else { return nil }
+                let left=mark*3600-seconds
+                return left <= 15*3600 ? (hero,mark,left) : nil
+            }.min { $0.left != $1.left ? $0.left < $1.left : $0.hero < $1.hero }
+            guard let next else { return nil }
+            // Rounded up: "12h to 200" is never less than what's left.
+            let left=next.left >= 3600 ? i.hours((next.left+3599)/3600*3600) : i.hours(next.left)
+            return (L("{0} to {1} on {2}",left,String(next.hours),i.heroName(next.hero)),next.hero)
+        case .tonightPick:
+            guard let tonight=i.periodHero(.today) else { return nil }
+            return (L("Tonight’s pick: {0}",i.heroName(tonight.hero)),tonight.hero)
+        // This week's most-played hero isn't the main, an hour or more each.
+        case .cheating:
+            guard let week=i.periodHero(.week),week.time >= 3600,let main=i.topHeroes.first,main != week.hero,(i.heroTime[main] ?? 0) >= 3600 else { return nil }
+            return (L("Cheating on {0} with {1}",i.heroName(main),i.heroName(week.hero)),week.hero)
+        case .duo:
+            let top=i.topHeroes.prefix(2)
+            guard top.count == 2,top.allSatisfy({ (i.heroTime[$0] ?? 0) >= 3600 }) else { return nil }
+            return (L("{0} & {1} enjoyer",i.heroName(top[top.startIndex]),i.heroName(top[top.startIndex+1])),top.first)
+        // The season's last seven days, from the start dates Recall ships with.
+        case .seasonEnds:
+            guard let ends=i.seasonEnds,!i.seasonTurned else { return nil }
+            let left=ends.timeIntervalSince(i.now)
+            guard left <= 7*86_400 else { return nil }
+            let days=Int((left/86_400).rounded(.up))
+            return (days <= 1 ? L("Season ends in 1 day") : L("Season ends in {0} days",String(days)),nil)
         }
     }
 
@@ -363,7 +498,7 @@ extension CardPiece {
     /// Record, tonight's matches, the nights. Outside the menus, past results only.
     static func highlight(_ i:CardInputs,rank choice:RankChoice)->(piece:CardPiece,text:String)? {
         if i.menus { for moment in CardMoment.allCases { if let text=CardPiece.moment(moment).text(i,rank:choice) { return (.moment(moment),text) } } }
-        if let last=i.last,let text=i.lastSession(last.summary) { return (.record(.last,.both,winRate:false),text) }
+        if let last=i.last,let text=i.lastSession(last.summary(sixes:i.sixes)) { return (.record(.last,.both,winRate:false),text) }
         if i.profile != nil {
             for piece in [CardPiece.record(.all,.competitive,winRate:false),.record(.all,.quickPlay,winRate:false)] { if let text=piece.text(i,rank:choice) { return (piece,text) } }
         }
@@ -475,6 +610,7 @@ extension CardPiece {
             return i.profile == nil ? .playerIcon : i.history.session(period,now:i.now,calendar:i.calendar)?.hero.map { .hero($0) } ?? .topHeroes
         // The hero the words name: the most-played one for "top", never the top five's turn.
         case .hero(let key,_): return (key ?? i.topHeroes.first).map { .hero($0) } ?? .playerIcon
+        case .more(let line): return Self.more(line,i)?.hero.map { .hero($0) } ?? .playerIcon
         case .best,.tonight,.title: return .playerIcon
         }
     }
@@ -530,9 +666,10 @@ extension String {
 }
 
 extension BestLine {
-    /// The profile's best for this line, over every mode (OverFast's keys; damage was hero damage on older profiles).
+    /// The profile's best for this line, over every mode (OverFast's keys). Damage is damage to heroes, the number players
+    /// compare; all damage (barriers too) only on a profile without it.
     func value(_ i:CardInputs)->Int? {
-        let keys:[BestLine:[String]]=[.eliminations:["eliminations_most_in_game"],.damage:["all_damage_done_most_in_game","hero_damage_done_most_in_game"],
+        let keys:[BestLine:[String]]=[.eliminations:["eliminations_most_in_game"],.damage:["hero_damage_done_most_in_game","all_damage_done_most_in_game"],
                                       .healing:["healing_done_most_in_game"],.killStreak:["kill_streak_best"],.multikill:["multikill_best"]]
         // The highest ever read: a new season's Competitive starts its own bests over.
         let all=i.profile?.bests ?? [:]

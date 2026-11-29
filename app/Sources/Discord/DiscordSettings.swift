@@ -38,7 +38,7 @@ struct DiscordStage<Content:View,Controls:View>: View {
                 if power { PowerButton(studio:studio).transition(.atOnce) }
             }.padding(.trailing,11).padding(.top,9).geometryGroup().environment(\.colorScheme,.dark)
         }
-        .overlay { if power && !studio.power { OffCover(studio:studio).transition(.opacity) } }
+        .overlay { if power && !studio.power { OffCover(studio:studio).environment(\.colorScheme,.dark).transition(.opacity) } }
         // The stage and its dots stay dark in every theme and in Light too (owner, November 29); the card on it follows the Mac.
         .background(DiscordColors.stageDark)
         .clipShape(RoundedRectangle(cornerRadius:20))
@@ -681,6 +681,7 @@ extension DiscordStudio {
         case .none: return nil
         case .hidden: return (L("Private"),nil)
         case .missing: return (L("Not found"),nil)
+        case .sameName: return (L("Name shared"),nil)
         case .shown: return CardInputs(profile:profile,history:history,launched:Date(),now:Date(),texts:texts).rank(.lastPlayed).map { ($0.name,$0.icon) }
         }
     }
@@ -690,6 +691,7 @@ extension DiscordStudio {
         switch profileState {
         case .none: return busy ? L("Too many lookups · try again in a moment") : offline ? L("OverFast didn’t answer · Recall asks again later") : L("Not found yet")
         case .missing: return L("Check the capitals and the number")
+        case .sameName: return L("Found after your next game on this Mac")
         case .hidden: return L("Ranks and records hidden")
         case .shown: return lookedUpAgo.map { L("Looked up {0}",$0) } ?? ""
         }

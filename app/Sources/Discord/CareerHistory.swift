@@ -150,7 +150,7 @@ struct CareerHistory: Codable, Equatable {
             self.season=season;seasonSeen=time;seasonFirst=[];seasonPeak=[]
         }
         if var change {
-            change.seasonHigh=ranks.filter { new in seasonPeak.contains { $0.role == new.role && new.standing > $0.standing } }.max { $0.standing < $1.standing }
+            change.seasonHigh = !seasonFollows ? nil : ranks.filter { new in seasonPeak.contains { $0.role == new.role && new.standing > $0.standing } }.max { $0.standing < $1.standing }
             changes.append(change);changes.sort { $0.at < $1.at }
             let newest=Self.newest(changes.last!.at)
             changes.removeAll { newest.timeIntervalSince($0.at) > Self.kept }
@@ -200,16 +200,7 @@ struct CareerHistory: Codable, Equatable {
     /// What a period's changes add up to; nil when none falls in it, and for all time. Days run from 4 am; a change of
     /// several sessions counts in none.
     func session(_ period:CareerPeriod,now:Date,calendar:Calendar = .current)->LastSession? {
-        let picked:[ProfileChange]
-        switch period {
-        case .last: picked=changes.suffix(1).filter { !lumped($0,calendar:calendar) }
-        case .today: picked=changes.filter { Self.night($0.at,calendar) == Self.night(now,calendar) && !lumped($0,calendar:calendar) }
-        case .week:
-            let week=calendar.dateInterval(of:.weekOfYear,for:now.addingTimeInterval(-Self.nightEnds))
-            picked=changes.filter { week?.contains($0.at.addingTimeInterval(-Self.nightEnds)) == true && !lumped($0,calendar:calendar) }
-        case .season: picked=season == nil ? [] : changes.filter { $0.season == season }
-        case .all: return nil
-        }
+        let picked=changes(in:period,now:now,calendar:calendar)
         guard var total=picked.first?.session else { return nil }
         for change in picked.dropFirst() { total.add(change.session) }
         // The hero of the period: the one played longest over its changes.
@@ -218,6 +209,28 @@ struct CareerHistory: Codable, Equatable {
             total.hero=time.sorted { $0.key < $1.key }.max { $0.value < $1.value }?.key
         }
         return total
+    }
+    /// The changes a period's records add up: days and weeks run from 4 am, and a change of several sessions counts in
+    /// none (but a season's). All time has none: it is the profile's own.
+    func changes(in period:CareerPeriod,now:Date,calendar:Calendar = .current)->[ProfileChange] {
+        switch period {
+        case .last: return changes.suffix(1).filter { !lumped($0,calendar:calendar) }
+        case .today: return changes.filter { Self.night($0.at,calendar) == Self.night(now,calendar) && !lumped($0,calendar:calendar) }
+        case .week:
+            let week=Self.week(now,calendar)
+            return changes.filter { week?.contains($0.at) == true && !lumped($0,calendar:calendar) }
+        case .season: return season == nil ? [] : changes.filter { $0.season == season }
+        case .all: return []
+        }
+    }
+    /// Seconds each hero was played over a period's changes (This week's hero, Tonight's pick).
+    func heroTime(_ period:CareerPeriod,now:Date,calendar:Calendar = .current)->[String:Int] {
+        changes(in:period,now:now,calendar:calendar).reduce(into:[:]) { sum,change in for (hero,seconds) in change.heroes { sum[hero,default:0]+=seconds } }
+    }
+    /// The week a moment is in, from the first day of the week the Mac's calendar uses at 4 am (a game at 1 am on the
+    /// last night is the old week's), for the records and the hours alike.
+    static func week(_ date:Date,_ calendar:Calendar)->DateInterval? {
+        calendar.dateInterval(of:.weekOfYear,for:date.addingTimeInterval(-nightEnds)).map { DateInterval(start:$0.start.addingTimeInterval(nightEnds),duration:$0.duration) }
     }
     /// The night a moment belongs to (a game at 1 am is the evening before), by date, so a clock change can't skip one.
     static func night(_ date:Date,_ calendar:Calendar)->DateComponents { calendar.dateComponents([.year,.month,.day],from:date.addingTimeInterval(-nightEnds)) }
@@ -260,9 +273,16 @@ struct CareerHistory: Codable, Equatable {
         }
         return total
     }
-    /// Time played this week (from the first day of the week the Mac's calendar uses), the run going on included.
+    /// The runs before `start` the same night (from 4 am): their matches, and when the first began. Earlier sessions
+    /// count too, not only a crash's relaunch: "3 matches today" is the whole day's.
+    func earlierTonight(before start:Date,calendar:Calendar = .current)->(matches:Int,first:Date?) {
+        let night=Self.night(start,calendar)
+        let earlier=runs.filter { $0.start < start && abs($0.start.timeIntervalSince(start)) >= 1 && Self.night($0.start,calendar) == night }
+        return (earlier.reduce(0) { $0+($1.matches ?? 0) },earlier.map(\.start).min())
+    }
+    /// Time played this week (from 4 am on the first day of the week the Mac's calendar uses), the run going on included.
     func playedThisWeek(now:Date,current start:Date?,sleeping:TimeInterval=0,calendar:Calendar = .current)->TimeInterval {
-        guard let week=calendar.dateInterval(of:.weekOfYear,for:now) else { return 0 }
+        guard let week=Self.week(now,calendar) else { return 0 }
         // A run kept when Recall quit during this game is part of `start`'s time already. The Mac asleep isn't play.
         var total=runs.filter { run in start.map { abs(run.start.timeIntervalSince($0)) >= 1 } ?? true }
             .reduce(0) { $0+max(0,min($1.end,week.end).timeIntervalSince(max($1.start,week.start))-($1.start >= week.start ? $1.slept ?? 0 : 0)) }
@@ -293,6 +313,13 @@ struct CareerHistory: Codable, Equatable {
         guard let looked,now.timeIntervalSince(looked) > Self.stale else { return false }
         return runs.contains { $0.end > looked && ($0.matches ?? 1) > 0 }
     }
+    /// When each season began (Blizzard's patch day, its hour in UTC), by OverFast's numbering: updated with each release,
+    /// so a season over can be told before the profile catches up. A season not listed is told by the profile alone.
+    static let seasonStarts:[Int:Date]={
+        let days=[21:"2026-02-10T19:00:00Z",22:"2026-04-14T18:00:00Z",23:"2026-06-16T18:00:00Z",24:"2026-08-11T18:00:00Z",
+                  25:"2026-10-06T18:00:00Z",26:"2026-12-08T19:00:00Z"]
+        return days.compactMapValues { try? Date($0,strategy:.iso8601) }
+    }()
     /// This season's first rank and best rank in a role, for the season's climb and peak.
     func first(_ role:CareerRank.Role)->CareerRank? { seasonFirst.first { $0.role == role } }
     func peak(_ role:CareerRank.Role)->CareerRank? { seasonPeak.first { $0.role == role } }

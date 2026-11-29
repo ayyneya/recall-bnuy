@@ -13,17 +13,26 @@ struct LinePhrase: Codable, Hashable {
     enum Words: String, Codable, CaseIterable {
         case roadTo,grindingTo,learning,maining,practicing,rolePlayer,climbingIn,offRole
         case flexing,chillNight,tryhard,warmingUp,oneMore,lastGame,withFriends,soloQueue
+        /// Fun words (Bunni's own, never typed): plain, then with a hero blank.
+        case healBot,pocketMercy,eloHell,hardstuck,feeder,enjoyer,apologist,orNothing,fearMy,bannedFrom
         enum Kind { case none,hero,rank,role }
         var kind:Kind {
             switch self {
             case .roadTo,.grindingTo: return .rank
-            case .learning,.maining,.practicing: return .hero
+            case .learning,.maining,.practicing,.enjoyer,.apologist,.orNothing,.fearMy,.bannedFrom: return .hero
             case .rolePlayer,.climbingIn,.offRole: return .role
             default: return .none
             }
         }
         /// About tonight only: it comes off the card when the game closes.
-        var tonight:Bool { [.practicing,.offRole,.chillNight,.tryhard,.warmingUp,.oneMore,.lastGame,.withFriends,.soloQueue].contains(self) }
+        var tonight:Bool { [.offRole,.chillNight,.tryhard,.warmingUp,.oneMore,.lastGame,.withFriends,.soloQueue].contains(self) }
+        /// Kept for older cards and codes, never offered: Practicing reads as Learning, One more game and Last game as
+        /// the name (they stayed up for hours).
+        var retired:Bool { [.practicing,.oneMore,.lastGame].contains(self) }
+        /// Shown under Fun words in the picker.
+        var fun:Bool { (Words.allCases.firstIndex(of:self) ?? 0) >= Words.allCases.firstIndex(of:.healBot)! }
+        /// The words a retired one reads as, for the picker's choice.
+        var current:Words { self == .practicing ? .learning : self }
     }
     enum Blank: Codable, Hashable { case auto,hero(String),rank(String),role(CareerRank.Role) }
     var words:Words
@@ -37,6 +46,9 @@ enum HeroLine: String, Codable, CaseIterable { case main,hours,role,winRate }
 enum BestLine: String, Codable, CaseIterable { case eliminations,damage,healing,killStreak,multikill,new }
 enum TonightLine: String, Codable, CaseIterable { case matches,nights,week }
 enum TitleLine: String, Codable, CaseIterable { case endorsement,hours,roleMain,flex,oneTrick,century,cardboardSupport }
+/// Lines added later, each a hero's or the season's (a share code carries them as a later part, which an older Recall
+/// reads past). Only add at the end.
+enum MoreLine: String, Codable, CaseIterable { case weekHero,comfortPick,cursedOn,nextMilestone,tonightPick,cheating,duo,seasonEnds }
 
 /// One thing Line 2 can say (DiscordCardCatalog.swift has the words).
 enum CardPiece: Codable, Hashable {
@@ -52,6 +64,8 @@ enum CardPiece: Codable, Hashable {
     case tonight(TonightLine)
     /// Titles earned from the profile's hours.
     case title(TitleLine)
+    /// The later lines (MoreLine).
+    case more(MoreLine)
 }
 
 /// A Line 2 line: a piece, maybe a second ("Week · Comp 12–9 · Juno · 15h"), and whether it shows in a match.

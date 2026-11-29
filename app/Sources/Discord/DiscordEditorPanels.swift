@@ -24,10 +24,10 @@ struct EditorPanel: View {
 struct ProfileNotice: View {
     @Bindable var studio:DiscordStudio
     var body:some View {
-        let hidden=studio.profileState == .hidden,none=studio.battleTag.isEmpty,missing=studio.profileState == .missing
+        let hidden=studio.profileState == .hidden,none=studio.battleTag.isEmpty,missing=studio.profileState == .missing,shared=studio.profileState == .sameName
         HStack(spacing:8) {
             DesignIcon(hidden ? "lucide:lock" : "simple-icons:battledotnet",size:13).foregroundStyle(DiscordColors.warning.opacity(0.85))
-            Text(hidden ? L("Private profile") : none ? L("Needs your BattleTag") : missing ? L("No profile with this BattleTag") : L("Not found yet")).designFont(12,.semibold).foregroundStyle(DiscordColors.ink(0.75)).lineLimit(1)
+            Text(hidden ? L("Private profile") : none ? L("Needs your BattleTag") : missing ? L("No profile with this BattleTag") : shared ? L("Found after your next game") : L("Not found yet")).designFont(12,.semibold).foregroundStyle(DiscordColors.ink(0.75)).lineLimit(1)
             LinkButton(title:hidden ? L("Make public") : none ? L("Add") : L("Your profile")) { studio.openProfile() }
             Spacer(minLength:6)
             Button { studio.example.toggle();studio.preview=nil } label: {
@@ -461,7 +461,7 @@ struct PicturePanel: View {
         let inputs=studio.inputs(at:Date()),sample=studio.sampleInputs(at:Date()),design=studio.design,own=design.pictures != nil
         let listCount=own ? design.pictures!.count : DiscordCardDesign.Shown(design,inputs,turn:0).lineTwo.count
         VStack(alignment:.leading,spacing:0) {
-            PanelHeading(studio:studio,title:L("Image"),subtitle:L("The large picture. In a match it’s always the Overwatch logo."),turns:listCount > 1)
+            PanelHeading(studio:studio,title:L("Image"),subtitle:L("The large picture. In a match it shows your player icon, or your own list."),turns:listCount > 1)
             if studio.profileState != .shown { ProfileNotice(studio:studio) }
             ModeTabs(studio:studio,own:own,sample:sample).padding(.top,8)
             PictureList(studio:studio,own:own)
@@ -733,13 +733,13 @@ struct BadgePanel: View {
             let places=DiscordCardDesign.Shown(design,inputs,turn:turn).badgePlaces
             let large=(studio.activity(at:context.date)["assets"] as? [String:String])?["large_image"].flatMap(URL.init(string:))
             VStack(alignment:.leading,spacing:0) {
-                PanelHeading(studio:studio,title:L("Badge"),subtitle:L("The small circle on the image. In a match it’s the Mac badge, or Recall’s icon."),turns:count > 1)
+                PanelHeading(studio:studio,title:L("Badge"),subtitle:L("The small circle on the image. Shows in the menus and in matches."),turns:count > 1)
                 if studio.profileState != .shown { ProfileNotice(studio:studio) }
                 VStack(spacing:2) {
                     ForEach(CardBadge.allCases,id:\.self) { badge in
                         let place=design.badges.firstIndex(of:badge),on=place != nil
                         ChoiceRow(title:badge.name,sub:studio.badgeAbout(badge,sample),on:on,mark:.pick,number:count > 1 ? place.map { $0+1 } : nil,
-                                  live:places.count > 1 && inputs.menus && place == places[turn%places.count],turnDone:studio.turnDone(at:context.date)) {
+                                  live:places.count > 1 && place == places[turn%places.count],turnDone:studio.turnDone(at:context.date)) {
                             BadgeThumb(large:large,badge:badge,rank:sample.rank(design.rank)?.icon)
                         }
                         .clickOrHold(on ? (count > 1 ? .remove : nil) : .add,radius:11,click:{ studio.only(badge,in:\.badges) },hold:{ studio.toggle(badge,in:\.badges) })
@@ -824,20 +824,10 @@ struct PhrasePicker: View {
         let phrase=studio.design.phrase
         VStack(alignment:.leading,spacing:8) {
             Text(L("The phrase")).designFont(11.5,.semibold).foregroundStyle(DiscordColors.ink(0.5)).padding(.leading,2)
-            FlowLayout(spacing:4,lineSpacing:4) {
-                ForEach(LinePhrase.Words.allCases,id:\.self) { words in
-                    let on=phrase?.words == words
-                    Button { if !on { studio.choosePhrase(words) } } label: {
-                        Text(words.shape).designFont(12,on ? .semibold : .medium).lineLimit(1)
-                            .foregroundStyle(on ? DiscordColors.bright : DiscordColors.ink(0.62))
-                            .padding(.horizontal,10).frame(height:26)
-                            .background(on ? DiscordColors.veil(0.14) : DiscordColors.veil(0.04),in:RoundedRectangle(cornerRadius:7))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-                    .pointing(studio) { $0.phrase=LinePhrase(words:words);if !$0.lineOne.contains(.phrase) { $0.lineOne=[.phrase] } }
-                }
-            }
+            choices(LinePhrase.Words.allCases.filter { !$0.retired && !$0.fun },phrase:phrase)
+            // Bunni's own joke words, never typed.
+            Text(L("Fun words")).designFont(11.5,.semibold).foregroundStyle(DiscordColors.ink(0.5)).padding(.leading,2).padding(.top,4)
+            choices(LinePhrase.Words.allCases.filter(\.fun),phrase:phrase)
             if let phrase,phrase.words.kind != .none {
                 Text(L("What fills the blank")).designFont(11.5,.semibold).foregroundStyle(DiscordColors.ink(0.5)).padding(.leading,2).padding(.top,4)
                 FlowLayout(spacing:4,lineSpacing:4) {
@@ -859,6 +849,23 @@ struct PhrasePicker: View {
         }
         .padding(10).background(DiscordColors.veil(0.03),in:RoundedRectangle(cornerRadius:12))
     }
+    private func choices(_ list:[LinePhrase.Words],phrase:LinePhrase?)->some View {
+        FlowLayout(spacing:4,lineSpacing:4) {
+            ForEach(list,id:\.self) { words in
+                // An older card's retired words show as what they read as now (Practicing as Learning).
+                let on=phrase?.words.current == words
+                Button { if !on { studio.choosePhrase(words) } } label: {
+                    Text(words.shape).designFont(12,on ? .semibold : .medium).lineLimit(1)
+                        .foregroundStyle(on ? DiscordColors.bright : DiscordColors.ink(0.62))
+                        .padding(.horizontal,10).frame(height:26)
+                        .background(on ? DiscordColors.veil(0.14) : DiscordColors.veil(0.04),in:RoundedRectangle(cornerRadius:7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                .pointing(studio) { $0.phrase=LinePhrase(words:words);if !$0.lineOne.contains(.phrase) { $0.lineOne=[.phrase] } }
+            }
+        }
+    }
     /// Auto first (with what it fills now, when it can), then the list.
     private func blanks(_ kind:LinePhrase.Words.Kind)->[(LinePhrase.Blank,String)] {
         let auto=studio.design.phrase.flatMap { sample.phrase(LinePhrase(words:$0.words),rank:studio.design.rank) }.map { L("Auto ({0})",$0) } ?? L("Auto")
@@ -879,9 +886,8 @@ extension LinePhrase.Words {
         switch self {
         case .roadTo: return L("Road to …")
         case .grindingTo: return L("Grinding to …")
-        case .learning: return L("Learning …")
+        case .learning,.practicing: return L("Learning …")
         case .maining: return L("Maining …")
-        case .practicing: return L("Practicing …")
         case .rolePlayer: return L("… player")
         case .climbingIn: return L("Climbing in …")
         case .offRole: return L("Off-role …")
@@ -889,10 +895,20 @@ extension LinePhrase.Words {
         case .chillNight: return L("Chill night")
         case .tryhard: return L("Tryhard mode")
         case .warmingUp: return L("Warming up")
-        case .oneMore: return L("One more game")
-        case .lastGame: return L("Last game")
+        // Retired: the card shows the name in their place.
+        case .oneMore,.lastGame: return L("Your name")
         case .withFriends: return L("With friends")
         case .soloQueue: return L("Solo queue")
+        case .healBot: return L("Heal bot")
+        case .pocketMercy: return L("Pocket Mercy")
+        case .eloHell: return L("Elo hell resident")
+        case .hardstuck: return L("Hardstuck")
+        case .feeder: return L("Feeder")
+        case .enjoyer: return L("… enjoyer")
+        case .apologist: return L("… apologist")
+        case .orNothing: return L("… or nothing")
+        case .fearMy: return L("Fear my …")
+        case .bannedFrom: return L("Banned from …")
         }
     }
 }

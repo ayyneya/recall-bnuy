@@ -532,7 +532,10 @@ never names or what a card shows.
 
 Full (`CareerProfile.swift`) adds the public career profile through OverFast, an
 open-source reader of Blizzard's pages. The BattleTag is typed once, checked locally
-(capitals count) and is the only thing sent. Blizzard updates a profile after the game
+(capitals count) and is the only thing sent. When OverFast can't find it (another
+player has the same name; Blizzard's search gives no numbers), the name alone is searched
+and the player whose profile changed while the game ran on this Mac (one, never a guess)
+is asked by Blizzard's id from then on (`OverFast.pick`). Blizzard updates a profile after the game
 quits, so the card tells the session before this one: the summary as the game opens, the
 whole profile when its time changed, and the difference from the kept totals is the last
 session (wins and losses by mode, the main hero, stats, a beaten best, a rank move). The
@@ -540,7 +543,8 @@ log adds the matches in other modes. Hours are Recall's own count (`HeroHours`),
 in the role it was played in; a read that looks wrong is held back once. Lookups: at most
 once in ten minutes, as the game opens, twelve minutes after it quits, and on Look again;
 two seconds apart and six in ten minutes whatever the tag (`CareerProfile.Pace`);
-OverFast's `Age` and Retry-After are followed. A private profile shows nothing; another
+OverFast's `Age` and Retry-After are followed, but no wait is longer than ten minutes
+(`CareerProfile.longestWait`; OverFast's not-found wait grows with each miss). A private profile shows nothing; another
 BattleTag's history is set aside and comes back with it. The history
 (`CareerHistory.swift`, Application Support's `career-history.json`) keeps runs and
 changes for 400 days, reads entry by entry, and is never written over by an older Recall.
@@ -551,8 +555,11 @@ list that takes turns on one clock, so a moment always makes the same card. Full
 Default: the name and place on Line 1; on Line 2, Dynamic, the first of news (a rank move
 up, a new best, a season high, a milestone, a comeback; it lasts the night), the last
 session with when it was ("Last night · Comp 2–1"), the profile's record, tonight's
-matches, the nights played. Days and nights turn at four in the morning; the Mac asleep
-isn't play. The picture follows the line, and one picture never shows twice. In a match,
+matches, the nights played. Days, nights and weeks turn at four in the morning; the Mac
+asleep isn't play. A rank's arrow shows only while its session is news. Season start dates
+ship with each release (`CareerHistory.seasonStarts`): past the next one's start, a profile
+still on the last season says "New season · not placed yet" (the ten-week rule backs it up),
+and the season's last week can count down. The picture follows the line, and one picture never shows twice. In a match,
 where the log can't tell the mode, no rank, news or hero shows: Dynamic keeps to past
 results, the picture is the player's icon, the badge the Mac's
 (`CardPiece.safeInMatch`). The card is made from `CardInputs` alone, so a new source only
@@ -568,7 +575,8 @@ a choice on hover, and lets every removal be undone; ready-made cards are never 
 that is the card itself (`DiscordCardCode.swift`): each choice a small number, Crockford
 Base32 with a check character, 10 to 15 characters for a short name. The format only grows
 (tests pin the lists; format 1 leaves room a later Recall fills; a newer card is told as
-such). What Recall remembers (`DiscordPages.swift`) erases on a two-second hold with ten
+such). Line 2's later lines (`MoreLine`) use that room: topic 7, a 1, then part 1, which an
+older Recall reads past. What Recall remembers (`DiscordPages.swift`) erases on a two-second hold with ten
 seconds to undo, and exports a spreadsheet. The look (`DiscordDesign.swift`,
 `DiscordMotion.swift`) is the design's own: colours, SVG icons
 (licenses/DESIGN-ICONS-NOTICE.txt), Noto Sans (OFL), easings checked against anime.js;

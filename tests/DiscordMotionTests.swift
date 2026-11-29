@@ -236,12 +236,22 @@ final class AppDelegate: NSObject { @objc func forceQuit() {} }
         studio.removeLine(0,line);studio.removeLine(0,line)
         precondition(studio.design.lineTwo.map(\.piece) == [.rank(.current)],"the second click finds another line there: nothing more goes")
         // A phrase about tonight comes off the card when the game closes; one about the season stays.
-        studio.choosePhrase(.lastGame)
-        precondition(studio.design.lineOne == [.phrase] && studio.design.phrase?.words == .lastGame)
+        studio.choosePhrase(.chillNight)
+        precondition(studio.design.lineOne == [.phrase] && studio.design.phrase?.words == .chillNight)
         studio.tonightEnded()
         precondition(studio.design.phrase == nil && studio.design.lineOne == [.name])
         studio.choosePhrase(.roadTo);studio.fillPhrase(.rank("diamond"));studio.tonightEnded()
         precondition(studio.design.phrase == LinePhrase(words:.roadTo,blank:.rank("diamond")))
+        // Customize's lists: Comp has no All time (it is This season's), Century is gone, the later lines are in Hero
+        // and Rank.
+        let record=DiscordStudio.Topic.record
+        precondition(!record.catalog(hero:nil,mode:.competitive,winRate:false).contains(.record(.all,.competitive,winRate:false))
+                     && record.catalog(hero:nil,mode:.quickPlay,winRate:false).contains(.record(.all,.quickPlay,winRate:false))
+                     && record.catalog(hero:nil,mode:.both,winRate:false).contains(.record(.all,.both,winRate:false)))
+        precondition(!DiscordStudio.Topic.title.catalog(hero:nil,mode:.both,winRate:false).contains(.title(.century)) && DiscordStudio.Topic.title.catalog(hero:nil,mode:.both,winRate:false).contains(.title(.hours)))
+        let heroes=DiscordStudio.Topic.hero.catalog(hero:"juno",mode:.both,winRate:false)
+        precondition(heroes.contains(.more(.comfortPick)) && heroes.contains(.more(.cursedOn)) && heroes.contains(.more(.weekHero)) && DiscordStudio.Topic.rank.catalog(hero:nil,mode:.both,winRate:false).contains(.more(.seasonEnds)))
+        precondition(MoreLine.allCases.allSatisfy { CardPiece.more($0).topic == ($0 == .seasonEnds ? .rank : .hero) && !CardPiece.more($0).label.isEmpty })
     }
     static func gradient()->CGImage {
         let side=LensPicture.side

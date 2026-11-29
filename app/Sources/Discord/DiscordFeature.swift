@@ -134,7 +134,7 @@ import AppKit
                 self.presence.update(career:card,tagName:self.tagName)
                 self.studio.lookingUp=false
                 switch status {
-                case .notPublic(let until),.notFound(let until),.busy(let until): self.studio.lookAgainAt=until
+                case .notPublic(let until),.notFound(let until),.sameName(let until),.busy(let until): self.studio.lookAgainAt=until
                 default: self.studio.lookAgainAt=nil
                 }
                 self.studio.offline=(status == .unreachable || status == .unavailable) && card == nil
@@ -220,6 +220,7 @@ import AppKit
                     switch status {
                     case .notPublic: studio.profileState = .hidden;studio.profile=nil
                     case .notFound: studio.profileState = .missing;studio.profile=nil
+                    case .sameName: studio.profileState = .sameName;studio.profile=nil
                     default: studio.profileState=tag.isEmpty || card == nil ? .none : .shown;studio.profile=card
                     }
                     if let card { DiscordStudio.heroNames=card.heroes.mapValues(\.name) }

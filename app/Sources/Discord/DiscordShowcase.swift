@@ -28,7 +28,7 @@ struct ShowcaseCard {
                 ShowcaseCard(lineOne:L("{0} · {1}",L("{0} main",juno),menus),lineTwo:L("{0} one-trick",juno),picture:.art(.juno),badge:.rank(champion)),
                 ShowcaseCard(lineOne:L("{0} · {1}",player+" :3",menus),lineTwo:L("Cardboard Support"),picture:.art(.jetpackCat),badge:.recall),
                 ShowcaseCard(lineOne:L("{0} · {1}",player,menus),lineTwo:L("★ New best: {0}",L("{0} elims","53")),picture:.web(tracer),badge:.rank(emerald)),
-                ShowcaseCard(lineOne:L("{0} · {1}",player,menus),lineTwo:"\(L("Week · {0}",L("Comp {0}–{1}","12","9"))) (\(L("{0} of {1}","3","6")))",
+                ShowcaseCard(lineOne:L("{0} · {1}",player,menus),lineTwo:"\(L("This week · {0}",L("Comp {0}–{1}","12","9"))) (\(L("{0} of {1}","3","6")))",
                              picture:.art(.winston),badge:.mac),
                 ShowcaseCard(lineOne:L("{0} · {1}",player,L("In a Match")),lineTwo:L("Match {0} tonight","4"),picture:.game,fit:true,badge:.mac,inMatch:true)]
     }()

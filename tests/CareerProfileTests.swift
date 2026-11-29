@@ -52,7 +52,7 @@ final class FakeOverFast {
 
 @main struct CareerProfileTests {
     static func main() {
-        battleTags();answers();lastSession();cardText();lookUps();anotherTag();history();heroHours();historyStore();keptRecords();switching();doubtfulReads();servers()
+        battleTags();answers();lastSession();cardText();lookUps();anotherTag();history();heroHours();historyStore();keptRecords();switching();doubtfulReads();sameName();servers()
         print("PASS: BattleTags, OverFast's answers, the last session and its words, when the profile is looked up, the history and its file, the hours Recall counts, and the servers")
     }
 
@@ -121,6 +121,15 @@ final class FakeOverFast {
                                             bests:["eliminations_most_in_game":40,"healing_done_most_in_game":16000]),
                     "quickplay":ModeStats(games:Tally(played:500,won:250,lost:250),heroes:["juno":40000],eliminations:9000,deaths:3000,damage:900000,healing:800000)]
         var after=before
+        // A new damage best is damage to heroes; all damage (barriers too) only on a profile without it.
+        var damaged=before;damaged["competitive"]?.bests["hero_damage_done_most_in_game"]=20000;damaged["competitive"]?.bests["all_damage_done_most_in_game"]=30000
+        var beat=damaged;beat["competitive"]?.games.played+=1;beat["competitive"]?.bests["all_damage_done_most_in_game"]=40000
+        precondition(LastSession.between(damaged,beat)?.best == nil,"barrier damage alone is no new best")
+        beat["competitive"]?.bests["hero_damage_done_most_in_game"]=25000
+        precondition(LastSession.between(damaged,beat)?.best == CareerBest(key:"hero_damage_done_most_in_game",value:25000))
+        var allOnly=before;allOnly["competitive"]?.bests["all_damage_done_most_in_game"]=30000
+        var allBeat=allOnly;allBeat["competitive"]?.games.played+=1;allBeat["competitive"]?.bests["all_damage_done_most_in_game"]=40000
+        precondition(LastSession.between(allOnly,allBeat)?.best == CareerBest(key:"all_damage_done_most_in_game",value:40000))
         // Nothing played: no session to tell, unless the log saw matches outside the two modes.
         precondition(LastSession.between(before,after) == nil && LastSession.between([:],after) == nil)
         precondition(LastSession.between(before,after,matches:2) == LastSession(other:2))
@@ -259,57 +268,57 @@ final class FakeOverFast {
         // asked before it, and the card keeps what it had.
         fake.answers[summaryPath]=CareerProfile.Response(status:404,headers:[:],body:json(["error":"Player not found","retry_after":5400]))
         (status,card)=look(profile,"Player#1234",at(60))
-        precondition(status == .unavailable && fake.requests.count == 9 && card?.rank?.role == .tank)
-        (status,card)=look(profile,"Player#1234",at(149))
-        precondition(status == .unavailable && fake.requests.count == 9 && card?.rank?.role == .tank)
-        // Too many asks (OverFast's or Blizzard's): its Retry-After, and nothing before it.
+        precondition(status == .unavailable && fake.requests.count == 10 && card?.rank?.role == .tank)
+        (status,card)=look(profile,"Player#1234",at(69))
+        precondition(status == .unavailable && fake.requests.count == 10 && card?.rank?.role == .tank)
+        // Too many asks (OverFast's or Blizzard's): its Retry-After (ten minutes at most), and nothing before it.
         fake.answers[summaryPath]=CareerProfile.Response(status:503,headers:["Retry-After":"3600"],body:Data())
         (status,_)=look(profile,"Player#1234",at(151))
-        precondition(status == .unavailable && fake.requests.count == 10)
-        (status,card)=look(profile,"Player#1234",at(210))
-        precondition(status == .unavailable && fake.requests.count == 10 && card?.rank?.role == .tank,"what was kept still shows")
+        precondition(status == .unavailable && fake.requests.count == 11)
+        (status,card)=look(profile,"Player#1234",at(160))
+        precondition(status == .unavailable && fake.requests.count == 11 && card?.rank?.role == .tank,"what was kept still shows")
         // A server error, or no answer: asked again at the next lookup after ten minutes, never in a loop.
         fake.answers[summaryPath]=CareerProfile.Response(status:500,headers:[:],body:Data())
         (status,_)=look(profile,"Player#1234",at(212))
-        precondition(status == .unavailable && fake.requests.count == 11 && profile.lastCode == 500)
+        precondition(status == .unavailable && fake.requests.count == 12 && profile.lastCode == 500)
         // No answer at all isn't a look: nothing counted as asked, so the next chance asks again.
         fake.answers[summaryPath]=nil
         (status,_)=look(profile,"Player#1234",at(223))
-        precondition(status == .unreachable && fake.requests.count == 12 && profile.lastCode == 500)
+        precondition(status == .unreachable && fake.requests.count == 13 && profile.lastCode == 500)
         (status,_)=look(profile,"Player#1234",at(223.1))
-        precondition(status == .unreachable && fake.requests.count == 13)
+        precondition(status == .unreachable && fake.requests.count == 14)
         // Another BattleTag found starts over: what was kept of the last player goes, this Mac's runs stay. A whole
         // profile that didn't come leaves the totals to be taken next time, and the summary still shows.
         fake.answers["/players/Other-5678/summary"]=fake.ok(summary(updated:300,tank:nil,open:nil))
         (status,card)=look(profile,"Other#5678",at(224))
-        precondition(status == .found(nil) && card?.ranks.isEmpty == true && card?.last == nil && fake.requests.count == 16,"its own hero list: \(fake.requests.count)")
+        precondition(status == .found(nil) && card?.ranks.isEmpty == true && card?.last == nil && fake.requests.count == 17,"its own hero list: \(fake.requests.count)")
         precondition(profile.history.current.changes.isEmpty && profile.history.current.season == 25 && profile.history.current.runs.count == 2,"this Mac's runs stay")
         precondition(profile.history.current.hours == nil,"another player's hours start over")
         fake.answers["/players/Other-5678"]=fake.ok(wholeProfile(competitive:Mode(played:1,won:1),quickplay:Mode(played:1,won:1)))
         (status,card)=look(profile,"Other#5678",at(235))
-        precondition(fake.requests.count == 18 && card?.last == nil,"the totals are taken now, there being none before")
+        precondition(fake.requests.count == 19 && card?.last == nil,"the totals are taken now, there being none before")
         // A changed profile whose whole didn't come: its ranks wait for it, so the next look still tells the move.
         fake.answers["/players/Other-5678/summary"]=fake.ok(summary(updated:300,tank:("gold",1),open:nil))
         (status,card)=look(profile,"Other#5678",at(246))
-        precondition(fake.requests.count == 19 && card?.rank?.division == "gold","an unchanged profile's ranks are taken")
+        precondition(fake.requests.count == 20 && card?.rank?.division == "gold","an unchanged profile's ranks are taken")
         fake.answers["/players/Other-5678/summary"]=fake.ok(summary(updated:400,tank:("platinum",5),open:nil))
         fake.answers["/players/Other-5678"]=nil
         (status,card)=look(profile,"Other#5678",at(257))
         precondition(profile.history.current.looked == at(246),"ranks not taken: the rank's age isn't reset")
-        precondition(fake.requests.count == 21 && card?.rank?.division == "gold",String(describing:card?.rank))
+        precondition(fake.requests.count == 22 && card?.rank?.division == "gold",String(describing:card?.rank))
         fake.answers["/players/Other-5678"]=fake.ok(wholeProfile(competitive:Mode(played:2,won:2),quickplay:Mode(played:1,won:1)))
         (status,card)=look(profile,"Other#5678",at(268))
-        precondition(fake.requests.count == 23 && card?.last?.rank?.division == "platinum" && card?.last?.promoted == true,String(describing:card?.last))
-        // A Retry-After that isn't a time waits a day at most, and the record is kept.
+        precondition(fake.requests.count == 24 && card?.last?.rank?.division == "platinum" && card?.last?.promoted == true,String(describing:card?.last))
+        // A Retry-After that isn't a time waits ten minutes at most, and the record is kept.
         fake.answers["/players/Other-5678/summary"]=CareerProfile.Response(status:429,headers:["Retry-After":"inf"],body:Data())
         (status,_)=look(profile,"Other#5678",at(279))
         precondition(status == .unavailable && profile.lastCode == 429)
-        (status,_)=look(profile,"Other#5678",at(279+24*60))
-        precondition(fake.requests.count == 25,"asked again after a day")
-        // The Mac's clock set back a day: its wait is two days off and its last look in the future, so it asks.
+        (status,_)=look(profile,"Other#5678",at(289))
+        precondition(fake.requests.count == 26,"asked again after ten minutes")
+        // The Mac's clock set back: its wait is twenty minutes off and its last look in the future, so it asks.
         fake.answers["/players/Other-5678/summary"]=fake.ok(summary(updated:400,tank:("platinum",5),open:nil))
         (status,_)=look(profile,"Other#5678",at(279))
-        precondition(fake.requests.count == 26,"asked again: \(fake.requests.count)")
+        precondition(fake.requests.count == 27,"asked again: \(fake.requests.count)")
         // Erased as Recall quits: the profile and the history go at once, without waiting on the profile's queue.
         precondition(store.object(forKey:"careerProfile") != nil && profile.history.current != CareerHistory())
         profile.eraseNow()
@@ -338,10 +347,10 @@ final class FakeOverFast {
         // Other capitals are another player to OverFast: asked, and nothing is forgotten when it isn't found.
         fake.answers["/players/player-1234/summary"]=CareerProfile.Response(status:404,headers:[:],body:json(["error":"Player not found"]))
         (status,card)=look(profile,"player#1234",at(3))
-        precondition(card == nil && fake.requests.count == 5 && profile.history.current == kept,"\(fake.requests)")
+        precondition(card == nil && fake.requests.count == 7 && profile.history.current == kept,"\(fake.requests)")
         // The right capitals again: what was kept, without asking again yet.
         (status,card)=look(profile,"Player#1234",at(5))
-        precondition(card?.rank?.division == "emerald" && fake.requests.count == 5 && profile.history.current == kept,"\(fake.requests)")
+        precondition(card?.rank?.division == "emerald" && fake.requests.count == 7 && profile.history.current == kept,"\(fake.requests)")
         profile.sessionEnded(PlayedRun(start:at(6),end:at(9),matches:2));settle(profile)
         fake.answers["/players/Other-5678/summary"]=fake.ok(summary(updated:300,tank:nil,open:nil))
         (status,card)=look(profile,"Other#5678",at(12))
@@ -408,10 +417,17 @@ final class FakeOverFast {
         var history=CareerHistory()
         history.looked(at:day(20,18),season:25,ranks:[rank(.tank,"gold",2)],change:nil)
         precondition(history.first(.tank)?.tier == 2 && history.peak(.tank)?.tier == 2 && !history.seasonFollows && history.seasonSeen == day(20,18))
+        // Joined partway through the season: a rank above what Recall saw may not be the season's high.
+        var joined=history
+        joined.looked(at:day(24,23),season:25,ranks:[rank(.tank,"platinum",5)],change:change(day(24,21),comp:Tally(played:3,won:3)))
+        precondition(joined.changes.last?.seasonHigh == nil,"no season high in a season Recall didn't see begin")
+        // From here, a season Recall saw begin (it knew the one before).
+        history.seasonFollows=true
         history.looked(at:day(24,23),season:25,ranks:[rank(.tank,"platinum",5),rank(.support,"gold",4)],change:change(day(24,21),comp:Tally(played:3,won:3)))
         precondition(history.changes.last?.seasonHigh == rank(.tank,"platinum",5) && history.peak(.tank)?.division == "platinum" && history.first(.support)?.tier == 4)
         history.looked(at:day(26,23),season:25,ranks:[rank(.tank,"gold",1),rank(.support,"gold",4)],change:change(day(26,22),comp:Tally(played:3,won:2,lost:1),heroes:["juno":3000,"ana":600]))
         precondition(history.changes.last?.seasonHigh == nil && history.peak(.tank)?.division == "platinum" && history.first(.tank)?.division == "gold")
+        history.seasonFollows=false  // back to the season Recall first saw, for what follows
         // A Monday night session first seen on Wednesday is Monday's: the profile's time dates it, not the look.
         history.looked(at:day(28,19),season:25,ranks:[rank(.tank,"gold",1)],change:change(day(28,13),comp:Tally(played:1,won:1),quick:Tally(played:2,won:1,lost:1),other:nil,heroes:["ana":2000]))
 
@@ -476,8 +492,11 @@ final class FakeOverFast {
         precondition(night.joined(before:day(28,19.6),calendar:calendar) == 3 && night.joined(before:day(28,20),calendar:calendar) == 0)
         var cut=runs;cut.ran(PlayedRun(start:day(29,20),end:day(29,20.5),matches:1))
         precondition(cut.playedThisWeek(now:day(29,21),current:day(29,20),calendar:calendar) == 6*3600,"the part kept when Recall quit during this game counts once")
-        var span=CareerHistory();span.ran(PlayedRun(start:day(25,23),end:day(26,1),matches:1))
+        // The week starts at 4 am on its first day, as its records do: a Sunday night's game is last week's.
+        var span=CareerHistory();span.ran(PlayedRun(start:day(26,3),end:day(26,5),matches:1))
         precondition(span.playedThisWeek(now:day(26,12),current:nil,calendar:calendar) == 3600,"only the part inside this week")
+        span=CareerHistory();span.ran(PlayedRun(start:day(25,23),end:day(26,1),matches:1))
+        precondition(span.playedThisWeek(now:day(26,12),current:nil,calendar:calendar) == 0,"1 am on Sunday night: last week's")
         precondition(runs.away(before:day(23,20)) == 4*24*3600-3*3600 && runs.away(before:day(27,20)) == nil && CareerHistory().away(before:now) == nil)
         // A change is news until a game opens after the one it came from on a later night: a crash or a relaunch the
         // same night keeps it.
@@ -748,6 +767,64 @@ final class FakeOverFast {
         (_,card)=look(profile,"Player#1234",at(55))
         precondition(card?.last?.competitive.played == 1 && card?.last?.best == nil && card?.bests["eliminations_most_in_game"] == 40,"\(String(describing:card?.last))")
         precondition(profile.history.current.hours?.heroes["reinhardt"] == 13200+600+600,"the season's turn counts its first games once")
+    }
+
+    static func sameName() {
+        // Two public players named Twin: OverFast can't find Twin#1234 (Blizzard's search gives no numbers). The one whose
+        // profile changed when the game ran on this Mac is asked by Blizzard's id, and that id is kept.
+        let suite="career-profile-same-name-tests-\(getpid())"
+        let store=UserDefaults(suiteName:suite)!
+        defer { store.removePersistentDomain(forName:suite) }
+        let fake=FakeOverFast()
+        let profile=CareerProfile(base:URL(string:"https://overfast.test")!,store:store,fetch:fake.fetch)
+        let t0=Date(timeIntervalSince1970:1_800_000_000)
+        func at(_ minutes:Double)->Date { t0.addingTimeInterval(minutes*60) }
+        let byTag="/players/Twin-1234/summary",search="/players?name=Twin"
+        let mine="d152a59a|1db8f872",theirs="d152a59b|15138297"
+        func listed(_ mineAt:Date)->Data {
+            json(["total":2,"results":[["player_id":"d152a59a%7C1db8f872","name":"Twin","last_updated_at":Int(mineAt.timeIntervalSince1970),"is_public":true],
+                                       ["player_id":"d152a59b%7C15138297","name":"Twin","last_updated_at":1_790_000_000,"is_public":true],
+                                       ["player_id":"../../heroes","name":"Twin","last_updated_at":Int(mineAt.timeIntervalSince1970)]]])
+        }
+        fake.answers[byTag]=CareerProfile.Response(status:404,headers:[:],body:json(["error":"Player not found","retry_after":10800]))
+        fake.answers["/heroes"]=fake.ok(heroList)
+        fake.answers["/players/\(mine)/summary"]=fake.ok(summary(updated:Int(at(61).timeIntervalSince1970)))
+        fake.answers["/players/\(mine)"]=fake.ok(wholeProfile(competitive:Mode(played:20,won:10,lost:10,heroes:["reinhardt":12000]),quickplay:Mode(played:10,won:5,lost:5)))
+        precondition(OverFast.players(listed(t0)).map(\.id) == [mine,theirs],"an id that isn't Blizzard's never goes into a path")
+
+        // Before any game on this Mac: nobody to pick, nothing guessed, and asked again at the next chance, not in hours.
+        fake.answers[search]=fake.ok(listed(at(-5000)))
+        var (status,card)=look(profile,"Twin#1234",t0)
+        precondition(fake.requests == [byTag,search] && card == nil,"\(fake.requests)")
+        guard case .sameName(let until)=status,until == t0.addingTimeInterval(CareerProfile.fresh) else { preconditionFailure("\(status)") }
+        // Kept across restarts: Settings still says why, without asking again.
+        let kept=DispatchSemaphore(value:0);var keptStatus=CareerProfile.Status.none
+        profile.kept(tag:"Twin#1234") { s,_,_ in keptStatus=s;kept.signal() };kept.wait()
+        guard case .sameName=keptStatus else { preconditionFailure("\(keptStatus)") }
+        // A game ran here, and only one Twin's profile changed just after it: that one, by its id.
+        profile.sessionEnded(PlayedRun(start:at(5),end:at(60),matches:3));settle(profile)
+        fake.answers[search]=fake.ok(listed(at(61)))
+        (status,card)=look(profile,"Twin#1234",at(75))
+        precondition(fake.requests == [byTag,search,byTag,search,"/players/\(mine)/summary","/heroes","/players/\(mine)"],"\(fake.requests)")
+        precondition(status == .found(card?.rank) && card?.identity?.name == "Player" && card?.totals["competitive"]?.games.played == 20)
+        precondition(card?.page?.absoluteString == "https://overwatch.blizzard.com/en-us/career/d152a59a%7C1db8f872/","\(String(describing:card?.page))")
+        // From then on the id is asked straight away.
+        (status,card)=look(profile,"Twin#1234",at(90))
+        precondition(fake.requests.count == 8 && fake.requests.last == "/players/\(mine)/summary" && status == .found(card?.rank))
+        // The id stops finding anyone: the tag and the name again, in the same look. The pick (still that id) fails
+        // too, so the card keeps what it had.
+        fake.answers["/players/\(mine)/summary"]=CareerProfile.Response(status:404,headers:[:],body:json(["error":"Player not found"]))
+        (status,card)=look(profile,"Twin#1234",at(105))
+        precondition(Array(fake.requests.suffix(4)) == ["/players/\(mine)/summary",byTag,search,"/players/\(mine)/summary"],"\(fake.requests)")
+        precondition(status == .unavailable && card?.totals["competitive"]?.games.played == 20)
+
+        // Both changed while the game ran: nobody is guessed.
+        let run=PlayedRun(start:at(5),end:at(60),matches:1)
+        let both=[OverFast.Found(id:mine,name:"Twin",updated:Int(at(30).timeIntervalSince1970)),OverFast.Found(id:theirs,name:"twin",updated:Int(at(70).timeIntervalSince1970))]
+        precondition(OverFast.pick(both,name:"Twin",runs:[run],now:at(80)) == nil)
+        precondition(OverFast.pick([both[0]],name:"Twin",runs:[run],now:at(80)) == mine)
+        // A run older than two weeks, or another name, tells nothing.
+        precondition(OverFast.pick([both[0]],name:"Twin",runs:[run],now:at(15*24*60)) == nil && OverFast.pick([both[0]],name:"Other",runs:[run],now:at(80)) == nil)
     }
 
     static func servers() {
