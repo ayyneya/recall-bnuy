@@ -49,6 +49,10 @@ final class AppDelegate: NSObject { @objc func forceQuit() {} }
         discordRehue()
         persistence()
         picker()
+        looks()
+        sticker()
+        discordHome()
+        spreadKey()
         print(failures == 0 ? "BunniThemeTests: all \(checks) checks pass" : "BunniThemeTests: \(failures) of \(checks) checks failed")
         exit(failures == 0 ? 0 : 1)
     }
@@ -205,11 +209,98 @@ final class AppDelegate: NSObject { @objc func forceQuit() {} }
         editor.nudgeGlow(true,repeating:false)
         expect(abs(theme.glow-0.4) < 1e-9,"] raises the glow a step of 5%, to 40% (\(theme.glow))")
         expect(theme.preset == nil,"40% is no longer Bunni default")
+        expect(theme.look == .bunni,"but 40% still draws Bunni's own colours (the dial changes only the light)")
         // Saved as the gesture ended.
         expect(abs(BunniTheme(defaults:suite).glow-0.4) < 1e-9,"the glow was saved when the key was let go")
         // Losing focus stops the clock and ends any drag.
         editor.down(CGPoint(x:200,y:120),1);editor.setActive(false)
         expect(!editor.pointer.down,"losing focus ends the drag")
         suite.removePersistentDomain(forName:name)
+    }
+
+    // MARK: 1.6.7.4 (theme-fixes-1.6.7.4-spec.md)
+
+    /// The glow dial only changes the light: a default's colour above its glow keeps its literal colours, below it fades
+    /// towards grey at the same luminance; at exactly the default's glow nothing differs.
+    static func looks() {
+        for (preset,high,low,bg,card) in [(BunniTheme.Preset.bunni,0.6,0.1,"#1B1120","#2A1A2F"),(.recall,0.5,0.1,"#17181B","#242529")] {
+            let suite=UserDefaults(suiteName:"bunni-theme-tests-\(UUID().uuidString)")!
+            let theme=BunniTheme(defaults:suite),app=BunniTheme.apps[preset]!
+            theme.preview(BunniTheme.defaultColours(preset),glow:high)
+            let d=theme.palette(.dark)
+            expect(theme.preset == nil && theme.look == preset,"\(preset) at \(high): not exact, but its look (\(String(describing:theme.look)))")
+            expect(M.hex(d.bg) == bg && M.hex(d.card) == card,"\(preset) at \(high) keeps its ground and cards (\(M.hex(d.bg)), \(M.hex(d.card)))")
+            expect(d.glowAlpha > app.dark.glowAlpha,"\(preset) at \(high): the light grows (\(d.glowAlpha))")
+            theme.preview(BunniTheme.defaultColours(preset),glow:low)
+            let g=theme.palette(.dark)
+            expect(theme.look == nil,"\(preset) at \(low) is no longer its look")
+            expect(abs(M.lum(g.bg)-M.lum(app.dark.bg)) < 0.004,"\(preset) at \(low): the ground keeps its luminance")
+            expect(M.hsl(g.bg).s < M.hsl(app.dark.bg).s,"\(preset) at \(low): the ground is greyer")
+            for dark in [false,true] {
+                let a=dark ? app.dark : app.light
+                expect(ThemePalette.family(app:a,preset:preset,dark:dark,glow:preset.glow) == a,"\(preset) \(dark ? "dark" : "light"): at its own glow the family is the literal palette")
+                let f=ThemePalette.family(app:a,preset:preset,dark:dark,glow:1)
+                expect(M.minCon(f.text,[f.bg2,f.glow2]) >= 4.5,"\(preset) \(dark ? "dark" : "light") at full glow: text keeps 4.5 (\(M.minCon(f.text,[f.bg2,f.glow2])))")
+            }
+        }
+        // One light: never more than a quarter of the way to the glow's colour in Dark.
+        for h in stride(from:0.0,to:360,by:15) {
+            let p=ThemePalette.derived(dark:true,.init(h:h,s:75,l:55),glow:1)
+            expect(p.glowAlpha+p.wash2 <= 0.25 && p.wash3 == 0 && p.glow3 == p.bg,"h\(h) at full glow: one gentle light (\(p.glowAlpha+p.wash2))")
+        }
+    }
+
+    /// The sticker: vivid in every hue, white reads against its outline, the inner ear apart from it; the values the
+    /// spec computed.
+    static func sticker() {
+        for h in stride(from:0.0,to:360,by:15) {
+            for l:Double in [30,50,70] {
+                let t=M.sticker(M.rgb(h,60,l))
+                expect(M.con(t.tag,M.white) >= 2.05,"h\(h) l\(l): white on the outline \(M.con(t.tag,M.white))")
+                expect(M.con(t.tag,t.inner) >= 1.4,"h\(h) l\(l): outline against inner ear \(M.con(t.tag,t.inner))")
+                expect(M.lch(t.tag).c >= 0.11,"h\(h) l\(l): the outline is vivid (\(M.lch(t.tag).c))")
+            }
+        }
+        let fixed:[(ThemeRGB,String)]=[(M.parse("85E0E0")!,"1BC6C7"),(M.rgb(204,78,52),"15A5FC"),(M.rgb(160,58,44),"1BCA96"),(M.rgb(48,92,62),"D1B017"),
+                                        (M.rgb(268,68,64),"933BE5"),(M.rgb(226,60,30),"2E50F0"),(M.rgb(300,55,32),"E756E6"),(M.rgb(18,86,60),"FC6511"),(M.parse("FF9E1A")!,"FD9C17")]
+        for (c,want) in fixed {
+            let got=M.sticker(c).tag,d=got-M.parse(want)!
+            expect(max(abs(d.x),abs(d.y),abs(d.z)) <= 3,"\(M.hex(c))'s outline is #\(want) (\(M.hex(got)))")
+        }
+        // The ears stay inside the canvas, which reaches 24 units past the 150 × 120 box.
+        let ears=BunniEars(),room=CGRect(x:-24,y:-24,width:198,height:168)
+        var date=Date(),out=0
+        ears.advance(to:date,moving:true)
+        for _ in 0..<20000 {
+            date=date.addingTimeInterval(1/60);ears.advance(to:date,moving:true)
+            for shape in ears.shapes() where !room.contains(shape.outer.boundingRect.insetBy(dx:-6,dy:-6)) { out+=1 }
+        }
+        expect(out == 0,"the ears never leave the canvas (\(out) frames out)")
+    }
+
+    /// The Discord panel on home outside Bunni look: the app's own surfaces, readable.
+    static func discordHome() {
+        var palettes:[(String,ThemePalette,Bool)]=[]
+        for (name,app) in [("Bunni",BunniTheme.apps[.bunni]!),("Recall",BunniTheme.apps[.recall]!)] { palettes+=[(name,app.light,false),(name,app.dark,true)] }
+        for c in [BunniTheme.HSL(h:268,s:68,l:64),.init(h:204,s:78,l:52),.init(h:160,s:58,l:44),.init(h:18,s:86,l:60),.init(h:300,s:55,l:32),.init(h:48,s:92,l:62),.init(h:226,s:60,l:30)] {
+            var pl=ThemePlane();pl.curves(c.h)
+            var pair=ThemeColours(light:c,dark:c);pair.lead(pl.zone(c.s,c.l) == .dark,c.s,c.l,pl)
+            palettes+=[(M.hex(c),ThemePalette.derived(dark:false,pair.light,glow:1/3),false),(M.hex(c),ThemePalette.derived(dark:true,pair.dark,glow:1/3),true)]
+        }
+        for (name,p,dark) in palettes {
+            let v=Bunni.Discord.plain(p,dark:dark),mode=dark ? "dark" : "light"
+            expect(M.con(M.white,v.button.0) >= 4.5,"\(name) \(mode): white on Customize \(M.con(M.white,v.button.0))")
+            expect(M.con(v.text.0,v.embed.0) >= 4.5,"\(name) \(mode): text on the embed \(M.con(v.text.0,v.embed.0))")
+            expect(M.con(v.header.0,v.embed.0) >= 3.9,"\(name) \(mode): header on the embed \(M.con(v.header.0,v.embed.0))")
+        }
+    }
+
+    /// The light's picture depends only on what it shows: moving a bead in one hue at one glow makes none.
+    static func spreadKey() {
+        for dark in [false,true] {
+            let a=ThemePalette.derived(dark:dark,.init(h:178,s:40,l:40),glow:0.6),b=ThemePalette.derived(dark:dark,.init(h:178,s:85,l:55),glow:0.6)
+            expect(a.spread == b.spread,"\(dark ? "dark" : "light"): the same hue and glow make the same picture")
+            expect(a.accent != b.accent,"(the two colours differ)")
+        }
     }
 }

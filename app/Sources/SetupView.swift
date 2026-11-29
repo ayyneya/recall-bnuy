@@ -49,7 +49,7 @@ struct SetupView: View {
                 .modifier(DiscordWindowFit())
             }.scrollIndicators(.hidden)
         }
-        .background { LauncherBackground(home:true) }
+        .background { LauncherBackground() }
         .font(LauncherStyle.font(14)).tint(.primary)
         .animation(reduceMotion ? nil : .easeInOut(duration:0.20),value:model.screen)
         .sheet(item:$model.sheet) { sheet in
@@ -848,7 +848,7 @@ struct FooterTile: View {
     var body:some View {
         Button(action:action) {
             VStack(spacing:6) {
-                Image(systemName:symbol).font(.system(size:18,weight:.medium)).foregroundStyle(BunniPink()).accessibilityHidden(true)
+                Image(systemName:symbol).font(.system(size:18,weight:.medium)).foregroundStyle(BunniPink(plainInRecall:true)).accessibilityHidden(true)
                 Text(title).font(LauncherStyle.font(12,.semibold))
             }.frame(maxWidth:.infinity,minHeight:58)
         }.buttonStyle(FooterTileStyle())

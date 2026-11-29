@@ -1,0 +1,43 @@
+name: Check Bunni
+# Runs the release check on every push to bnuy, and marks the code checked, so a release started soon after finds it
+# done (Release Bunni skips the check for a tree and compiler it has seen pass).
+on:
+  push:
+    branches: [bnuy]
+    paths: ['app/**', 'tests/**', 'scripts/**']
+  workflow_dispatch:
+concurrency:
+  group: fork-check-${{ github.sha }}
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Name this code
+        id: key
+        run: echo "seen=fork-check-$(git rev-parse 'HEAD^{tree}')-$(swiftc --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Was this code checked
+        id: seen
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/fork-check-ok
+          key: ${{ steps.key.outputs.seen }}
+      - name: Check
+        if: steps.seen.outputs.cache-hit != 'true'
+        run: bash scripts/fork_check.sh
+      - name: Mark the code checked
+        if: steps.seen.outputs.cache-hit != 'true'
+        run: date > "$RUNNER_TEMP/fork-check-ok"
+      - if: steps.seen.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/fork-check-ok
+          key: ${{ steps.key.outputs.seen }}

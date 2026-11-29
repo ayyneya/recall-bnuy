@@ -12,7 +12,7 @@ struct BunniThemeCard: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
-        let theme=BunniTheme.shared,shape=RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous),rich=Bunni.rich
+        let theme=BunniTheme.shared,shape=RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous),depth=Bunni.depth
         VStack(alignment:.leading,spacing:0) {
             Button {
                 if editor == nil { editor=ThemeEditor(dark:scheme == .dark) } else { editor?.sync() }
@@ -29,8 +29,9 @@ struct BunniThemeCard: View {
         }
         .clipShape(shape)
         .background(LauncherStyle.surface(scheme),in:shape)
-        .overlay { shape.strokeBorder(rich ? Bunni.rim : Bunni.hair(scheme),lineWidth:1) }
-        .shadow(color:rich ? Bunni.shadow.opacity(0.5) : .clear,radius:rich ? 13 : 0,y:rich ? 10 : 0)
+        .background { if depth > 0 { BunniCardShadow(shape:shape) } }
+        .overlay { shape.strokeBorder(Bunni.hair(scheme),lineWidth:1) }
+        .overlay { if depth > 0 { shape.strokeBorder(Bunni.rim,lineWidth:1) } }
         .onDisappear { NSApp.appearance=nil }
         .onAppear { if Self.openOnAppear && !open { editor=ThemeEditor(dark:scheme == .dark);open=true } }
     }
@@ -72,25 +73,24 @@ struct ThemeNewBadge: View {
         Text(L("NEW")).font(.system(size:9.5,weight:.heavy)).tracking(0.6).foregroundStyle(Bunni.onFill)
             .padding(.horizontal,6).padding(.vertical,2)
             .background(Bunni.fillStyle,in:RoundedRectangle(cornerRadius:6,style:.continuous))
-            .shadow(color:Bunni.rich ? Bunni.shadow : .clear,radius:6,y:5)
+            .shadow(color:Bunni.depth > 0 ? Bunni.fillShadow : .clear,radius:4,y:2)
             .bunniBreath(1)
     }
 }
 
-/// The open card: field, hue, hex and Undo, swatches.
+/// The open card: field, hue, hex and Undo, swatches. Only the field and the hex field redraw every frame something
+/// moves (1.6.7.4: the whole picker, nine swatches and the hue gradient did).
 private struct ThemePicker: View {
     let editor:ThemeEditor
-    @State private var hexText=""
     @FocusState private var hexFocused:Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appearsActive) private var appearsActive
     var body:some View {
-        let _=editor.tick
         VStack(spacing:9) {
             ThemeField(editor:editor)
             ThemeHueSlider(editor:editor)
             HStack(spacing:8) {
-                hexField
+                ThemeHexField(editor:editor,focused:$hexFocused)
                 Button { editor.undo() } label: {
                     Label(L("Undo"),systemImage:"arrow.uturn.backward").font(LauncherStyle.font(12.5,.semibold)).frame(maxWidth:.infinity,maxHeight:.infinity)
                 }.buttonStyle(.plain).frame(height:32).background(Bunni.soft(scheme),in:RoundedRectangle(cornerRadius:10,style:.continuous))
@@ -105,27 +105,28 @@ private struct ThemePicker: View {
         }
         .onAppear {
             editor.showMode={ dark in NSApp.appearance=NSAppearance(named:dark ? .darkAqua : .aqua) }
-            editor.setActive(appearsActive && Moving.shared.now);hexText=String(ThemeMath.hex(editor.activeColour).dropFirst())
+            editor.setActive(appearsActive && Moving.shared.now)
         }
         .onDisappear { editor.setActive(false);editor.showMode=nil }
         .onChange(of:appearsActive) { _,_ in editor.setActive(appearsActive && Moving.shared.now) }
         .onChange(of:Moving.shared.now) { _,now in editor.setActive(appearsActive && now) }
-        .onChange(of:editor.tick) { _,_ in
-            if !hexFocused { let v=String(ThemeMath.hex(editor.activeColour).dropFirst());if v != hexText { hexText=v } }
-        }
-        .onChange(of:hexFocused) { _,focused in if !focused { submitHex() } }
     }
-    private func submitHex() {
-        let current=String(ThemeMath.hex(editor.activeColour).dropFirst())
-        if hexText.uppercased() != current { editor.enterHex(hexText) }
-    }
-    private var hexField:some View {
+}
+
+/// The hex field: follows the colour (and shakes) every frame, so it reads the editor's tick on its own.
+private struct ThemeHexField: View {
+    let editor:ThemeEditor
+    var focused:FocusState<Bool>.Binding
+    @State private var hexText=""
+    @Environment(\.colorScheme) private var scheme
+    var body:some View {
+        let _=editor.tick
         HStack(spacing:6) {
             RoundedRectangle(cornerRadius:6,style:.continuous).fill(Bunni.color(editor.activeColour)).frame(width:18,height:18)
                 .overlay { RoundedRectangle(cornerRadius:6,style:.continuous).strokeBorder(Color.gray.opacity(0.35),lineWidth:1) }
             Text(verbatim:"#").foregroundStyle(.secondary)
             TextField(L("Hex colour"),text:$hexText).textFieldStyle(.plain).labelsHidden()
-                .font(.system(size:13,weight:.semibold,design:.monospaced)).focused($hexFocused)
+                .font(.system(size:13,weight:.semibold,design:.monospaced)).focused(focused)
                 .onSubmit(submitHex)
                 .onChange(of:hexText) { _,v in
                     let clean=String(v.uppercased().filter(\.isHexDigit).prefix(6))
@@ -133,9 +134,18 @@ private struct ThemePicker: View {
                 }
         }.padding(.horizontal,9).frame(maxWidth:.infinity).frame(height:32)
             .background(Bunni.track(scheme),in:RoundedRectangle(cornerRadius:10,style:.continuous))
-            .overlay { RoundedRectangle(cornerRadius:10,style:.continuous).strokeBorder(hexFocused ? Bunni.pink(scheme) : Bunni.edge(scheme),lineWidth:hexFocused ? 2 : 1.5) }
+            .overlay { RoundedRectangle(cornerRadius:10,style:.continuous).strokeBorder(focused.wrappedValue ? Bunni.pink(scheme) : Bunni.edge(scheme),lineWidth:focused.wrappedValue ? 2 : 1.5) }
             .offset(x:editor.hexX.x)
             .accessibilityElement(children:.combine).accessibilityLabel(L("Hex colour"))
+            .onAppear { hexText=String(ThemeMath.hex(editor.activeColour).dropFirst()) }
+            .onChange(of:editor.tick) { _,_ in
+                if !focused.wrappedValue { let v=String(ThemeMath.hex(editor.activeColour).dropFirst());if v != hexText { hexText=v } }
+            }
+            .onChange(of:focused.wrappedValue) { _,now in if !now { submitHex() } }
+    }
+    private func submitHex() {
+        let current=String(ThemeMath.hex(editor.activeColour).dropFirst())
+        if hexText.uppercased() != current { editor.enterHex(hexText) }
     }
 }
 
@@ -207,6 +217,7 @@ private struct ThemeField: View {
     // MARK: drawing
 
     private func draw(_ context:inout GraphicsContext) {
+        BunniPerf.frame()
         let e=editor,p=e.plane,o=Self.overflow,W=p.width,H=p.height
         context.translateBy(x:o,y:o)
         var field=context
@@ -411,8 +422,7 @@ private final class ThemePlaneImage {
 private struct ThemeHueSlider: View {
     let editor:ThemeEditor
     var body:some View {
-        let _=editor.tick
-        let hue=editor.colours[editor.edit].h
+        let hue=editor.theme.colours[editor.edit].h
         GeometryReader { box in
             let w=box.size.width
             ZStack(alignment:.leading) {
@@ -443,8 +453,7 @@ private struct ThemeSwatches: View {
         (L("Plum"),.init(h:300,s:55,l:32)),(L("Butter"),.init(h:48,s:92,l:62)),(L("Ink blue"),.init(h:226,s:60,l:30)),
     ] }
     var body:some View {
-        let _=editor.tick
-        let theme=editor.theme,l=ThemeMath.hex(editor.colours.light),d=ThemeMath.hex(editor.colours.dark)
+        let theme=editor.theme,l=ThemeMath.hex(theme.colours.light),d=ThemeMath.hex(theme.colours.dark)
         HStack(spacing:0) {
             chip(theme.preset == .bunni,colour:ThemeMath.parse(BunniTheme.Preset.bunni.hex)!,letter:"B",name:L("Bunni default")) { editor.chooseDefault(.bunni) }
             Spacer(minLength:4)
@@ -508,33 +517,5 @@ private struct BunniBreath: ViewModifier {
         let t=(date.timeIntervalSince(playing)-0.035*Double(index))/0.62
         guard t > 0,t < 1 else { return 1 }
         return 1+0.13*exp(-5.2*t)*sin(15*t)
-    }
-}
-/// The top glow blooms once when a theme change lands.
-struct BunniBloom: View {
-    @State private var playing:Date?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var scheme
-    var body:some View {
-        let theme=BunniTheme.shared
-        Group {
-            if let playing {
-                TimelineView(.animation(minimumInterval:nil,paused:!Moving.shared.now)) { context in
-                    let t=context.date.timeIntervalSince(playing)/0.8,o=t < 0.3 ? t/0.3*0.3 : max(0,0.3*(1-(t-0.3)/0.7))
-                    GeometryReader { box in
-                        EllipticalGradient(colors:[Bunni.color(theme.palette(scheme).accent),Bunni.color(theme.palette(scheme).accent,0)],center:.center,startRadiusFraction:0,endRadiusFraction:0.72)
-                            .frame(width:box.size.width*1.2,height:box.size.height*0.46*1.8).position(x:box.size.width/2,y:0)
-                            .opacity(Moving.shared.now ? o : 0)
-                    }
-                }
-            }
-        }
-        .task(id:theme.landed) {
-            guard let landed=theme.landed,!reduceMotion,theme.motion != .off,Moving.shared.now,Date().timeIntervalSince(landed) < 0.2 else { return }
-            playing=landed
-            try? await Task.sleep(for:.milliseconds(820))
-            if playing == landed { playing=nil }
-        }
-        .onChange(of:Moving.shared.now) { _,now in if !now { playing=nil } }
     }
 }

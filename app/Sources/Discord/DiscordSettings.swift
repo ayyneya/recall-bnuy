@@ -209,7 +209,7 @@ private struct SettingsGlow: View {
     var body:some View {
         let orange=Color(red:1,green:128/255,blue:64/255),pink=Color(red:1,green:92/255,blue:138/255)
         // A theme colour of Bunni's own: its glow, in one colour family, where the design's orange and pink were.
-        if BunniTheme.shared.preset == nil {
+        if BunniTheme.shared.look == nil {
             BunniSpread { size,p in .discord(size,radius:p.glowRadius) }
         } else {
         ZStack {

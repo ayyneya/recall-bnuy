@@ -32,7 +32,8 @@ final class ThemeSpring {
     private(set) var canUndo=false
 
     @ObservationIgnored private(set) var colours:ThemeColours
-    @ObservationIgnored private(set) var edit:Bool
+    /// Which bead is yours (watched: the hue slider shows its hue).
+    private(set) var edit:Bool
     @ObservationIgnored private(set) var fun:Double
     @ObservationIgnored private(set) var plane=ThemePlane()
     @ObservationIgnored let theme:BunniTheme

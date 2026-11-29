@@ -86,11 +86,28 @@ jobs:
           git fetch --no-tags "https://github.com/$UPSTREAM.git" "refs/tags/$TAG:refs/upstream/$TAG"
           git diff "$(git merge-base HEAD "refs/upstream/$TAG")" "refs/upstream/$TAG" > fork-upstream.diff
           git merge --no-edit -m "Merge Recall $TAG" "refs/upstream/$TAG" && echo "clean=true" >> "$GITHUB_OUTPUT" || echo "clean=false" >> "$GITHUB_OUTPUT"
+          # This exact code with this compiler: a check that passed for it before (here or on push) is not run again.
+          echo "seen=fork-check-$(git rev-parse 'HEAD^{tree}')-$(swiftc --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Was this code checked
+        id: seen
+        if: steps.merge.outputs.clean == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/fork-check-ok
+          key: ${{ steps.merge.outputs.seen }}
       - name: Check the merge
         id: first
-        if: steps.merge.outputs.clean == 'true'
+        if: steps.merge.outputs.clean == 'true' && steps.seen.outputs.cache-hit != 'true'
         continue-on-error: true
         run: bash scripts/fork_check.sh > fork-check.log 2>&1 || { tail -200 fork-check.log; exit 1; }
+      - name: Mark the code checked
+        if: steps.first.outcome == 'success'
+        run: date > "$RUNNER_TEMP/fork-check-ok"
+      - if: steps.first.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/fork-check-ok
+          key: ${{ steps.merge.outputs.seen }}
       - name: Let Claude fix it
         if: steps.merge.outputs.clean != 'true' || steps.first.outcome == 'failure'
         timeout-minutes: 45
@@ -111,9 +128,11 @@ jobs:
       - name: Final check
         env:
           FIRST: ${{ steps.first.outcome }}
+          SEEN: ${{ steps.seen.outputs.cache-hit }}
         run: |
-          # A first check that passed saw this exact code, since Claude only runs after a failure.
-          if [ "$FIRST" != success ]; then bash scripts/fork_check.sh; fi
+          # A first check that passed (or one that passed before for this exact code) saw this code, since Claude only
+          # runs after a failure.
+          if [ "$FIRST" != success ] && [ "$SEEN" != true ]; then bash scripts/fork_check.sh; fi
           python3 scripts/audit_public_source.py
       - name: Build the app
         id: app

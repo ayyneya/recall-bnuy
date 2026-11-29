@@ -4,12 +4,22 @@ set -euo pipefail
 scratch=$(mktemp -d);trap 'rm -rf "$scratch"' EXIT
 flags=(-O -target arm64-apple-macos26.5 -parse-as-library)
 sources=$(find app/Sources -name '*.swift' ! -name Main.swift | sort)
-swiftc "${flags[@]}" $sources app/Sources/Main.swift -o "$scratch/app"
+# The app's sources once, as a library every test links (they were compiled again for each test: 27 minutes).
+printf 'import AppKit\nfinal class AppDelegate: NSObject { @objc func forceQuit() {} }\n' > "$scratch/AppDelegateStub.swift"
+# Whole-module on every core: about 1.5 minutes faster than file by file on the Mac.
+swiftc "${flags[@]}" -wmo -num-threads "$(sysctl -n hw.ncpu)" -enable-testing -module-name RecallCore -emit-module -emit-module-path "$scratch/RecallCore.swiftmodule" \
+    -emit-library -static $sources "$scratch/AppDelegateStub.swift" -o "$scratch/libRecallCore.a"
+link=(-I "$scratch" -L "$scratch" -lRecallCore -Xlinker -all_load)
+# A file as part of the app: the library's internals in reach, errors still naming the real file and line.
+with_core() { { echo '@testable import RecallCore';echo "#sourceLocation(file: \"$PWD/$1\", line: 1)";cat "$1"; } > "$2"; }
+# Main.swift still has to compile and link against everything else.
+mkdir "$scratch/app";with_core app/Sources/Main.swift "$scratch/app/Main.swift"
+swiftc "${flags[@]}" "${link[@]}" "$scratch/app/Main.swift" -o "$scratch/app/app"
 for test in SupportReportTests HelpSearchTests LogBundleTests UpdateOfferTests MacOSShadersTests BunniThemeTests;do
-    mkdir -p "$scratch/$test"
+    mkdir -p "$scratch/$test";with_core "tests/$test.swift" "$scratch/$test/$test.swift"
     # The support report test runs as a process named ow2-setup.
     binary=$scratch/$test/$([ $test = SupportReportTests ] && echo ow2-setup || echo run)
-    swiftc "${flags[@]}" $sources "tests/$test.swift" -o "$binary"
+    swiftc "${flags[@]}" "${link[@]}" "$scratch/$test/$test.swift" -o "$binary"
     "$binary"
 done
 swiftc "${flags[@]}" app/Sources/Localization.swift app/Sources/Brand.swift app/Sources/SetupService.swift app/Sources/UpdateService.swift tests/UpdateServiceTests.swift -o "$scratch/update"

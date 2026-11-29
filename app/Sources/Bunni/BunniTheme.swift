@@ -120,6 +120,35 @@ enum ThemeMath {
     static func lch(_ c:ThemeRGB)->(l:Double,c:Double,h:Double) {
         let v=lab(c);return (v.x,(v.y*v.y+v.z*v.z).squareRoot(),(atan2(v.z,v.y)*180 / .pi+360).truncatingRemainder(dividingBy:360))
     }
+    /// Whether OKLCH (L, C, hue) is a colour sRGB can show.
+    static func inGamut(_ L:Double,_ chroma:Double,_ hue:Double)->Bool {
+        let h=hue * .pi/180,a=chroma*cos(h),b=chroma*sin(h)
+        let l0=L+0.3963377774*a+0.2158037573*b,m0=L-0.1055613458*a-0.0638541728*b,s0=L-0.0894841775*a-1.291485548*b
+        let l=l0*l0*l0,m=m0*m0*m0,s=s0*s0*s0
+        let r=4.0767416621*l-3.3077115913*m+0.2309699292*s,g = -1.2684380046*l+2.6097574011*m-0.3413193965*s,q = -0.0041960863*l-0.7034186147*m+1.707614701*s
+        return min(r,g,q) >= -0.0005 && max(r,g,q) <= 1.0005
+    }
+    /// The most chroma a lightness and hue can have in sRGB.
+    static func maxChroma(_ L:Double,_ hue:Double)->Double {
+        var a=0.0,b=0.4
+        for _ in 0..<16 { let m=(a+b)/2;if inGamut(L,m,hue) { a=m } else { b=m } }
+        return a
+    }
+    /// The lightness where a hue is most vivid (between 0.40 and 0.98).
+    static func cusp(_ hue:Double)->Double {
+        var best=0.40,most = -1.0,L=0.40
+        while L <= 0.98+1e-9 { let c=maxChroma(L,hue);if c > most { most=c;best=L };L+=0.005 }
+        return best
+    }
+    /// The BUNNI sticker's colours for a theme colour: its hue only, always vivid (section 1 of the 1.6.7.4 spec): an
+    /// outline white reads against, a pastel inner ear and shade, pale letters and an almost white ear.
+    static func sticker(_ accent:ThemeRGB)->(tag:ThemeRGB,fill:ThemeRGB,inner:ThemeRGB,shade:ThemeRGB,letter:ThemeRGB) {
+        let h=lch(accent).h
+        var L=clamp(cusp(h),0.52,0.78),tag=lch(L,min(0.24,0.97*maxChroma(L,h)),h)
+        while con(tag,white) < 2.1 && L > 0.40 { L-=0.005;tag=lch(L,min(0.24,0.97*maxChroma(L,h)),h) }
+        let innerL=clamp(L+0.14,0.80,0.90)
+        return (tag,lch(0.975,0.012,h),lch(innerL,0.115,h),lch(innerL-0.01,0.10,h),lch(0.90,0.055,h))
+    }
     /// The same colour in another hue at the same luminance, so it keeps every contrast it had: the Discord panel's and
     /// Customize's base colours in the theme's hue. `strength` scales its saturation (the theme's own, 0 to 1).
     static func rehue(_ c:ThemeRGB,hue:Double,strength:Double)->ThemeRGB {
@@ -141,6 +170,11 @@ struct ThemePalette: Equatable {
     var wash2=0.0,wash3=0.0
     /// The defaults blend their glow over the ground as Recall does (sRGB); a derived theme blends in OKLab.
     var okBlend=false
+    /// The BUNNI sticker's outline, ear, inner ear, its shade (multiplied) and the letters' lower part (a custom colour).
+    var stTag=ThemeMath.white,stFill=ThemeMath.white,stInner=ThemeMath.white,stShade=ThemeMath.white,stLetter=ThemeMath.white
+    /// What the window's light picture is made from (BunniSpread): a change to anything else doesn't make it again.
+    var spread:SpreadLook { SpreadLook(bg:bg,glow:glow,glowAlpha:glowAlpha,wash2:wash2,wash3:wash3,okBlend:okBlend) }
+    mutating func stick(_ accent:ThemeRGB) { (stTag,stFill,stInner,stShade,stLetter)=ThemeMath.sticker(accent) }
 
     /// The derived palette for a mode, colour and glow (section 3 of the spec).
     static func derived(dark:Bool,_ c:BunniTheme.HSL,glow f:Double)->ThemePalette {
@@ -151,12 +185,15 @@ struct ThemePalette: Equatable {
         let a=M.rgb(H,S,L),gh=M.okHue(M.rgb(H,90,55))
         // The whole spread (the top glow and the two washes) runs along one line in OKLab, from the ground to the glow's
         // colour: one hue, lightness and chroma moving together, so no part of it passes through brown or olive.
-        let glowColour=M.lch(lt ? 0.76 : 0.7,0.17,gh),glowAlpha=f < 0.005 ? 0 : (lt ? 0.21 : 0.13)*min(1,f*3)+(lt ? 0.13 : 0.09)*M.ramp(f,1/3,1)
-        let wash2=f < 0.005 ? 0 : (lt ? 0.5 : 0.26)*M.ramp(f,0.4,0.85),wash3=f < 0.005 ? 0 : (lt ? 0.4 : 0.2)*M.ramp(f,0.6,1)
+        // One light from the top (1.6.7.4): above 33% it only grows wider and a little stronger, and from 50% a soft band
+        // joins it across the very top; nothing along the bottom.
+        let up=M.ramp(f,1/3,1)
+        let glowColour=M.lch(lt ? 0.76 : 0.7,0.17,gh),glowAlpha=f < 0.005 ? 0 : (lt ? 0.21 : 0.13)*min(1,f*3)+(lt ? 0.06 : 0.04)*up
+        let wash2=f < 0.005 ? 0 : (lt ? 0.14 : 0.07)*M.ramp(f,0.5,1),wash3=0.0
         let along={ (t:Double) in t > 0 ? M.okMix(bg,glowColour,t) : bg },bg2=along(glowAlpha),glow2=along(wash2),glow3=along(wash3)
-        let r=M.ramp(f,0.4,1),ss=min(S,70)*k*(0.2+1.25*f)
+        let r=M.ramp(f,0.4,1),ss=min(S,70)*k*(0.2+1.25*min(f,1/3)+0.2*up)
         // Soft fills (What's different, Undo): Light a pale tint; Dark the accent seen through the card, in OKLab.
-        let soft=lt ? M.rgb(H,ss,92-3*r) : M.okMix(card,a,0.13+0.1*r),soft3=lt ? M.rgb(H+14*r,ss,92-5*r) : M.okMix(card,a,0.17+0.12*r)
+        let soft=lt ? M.rgb(H,ss,92-3*r) : M.okMix(card,a,0.13+0.05*r),soft3=lt ? M.rgb(H+8*r,ss,92-5*r) : M.okMix(card,a,0.17+0.06*r)
         let glows=[bg,bg2,glow2,glow3],all=glows+[card,soft,soft3,soft2]
         let text=M.tune(H,(lt ? 35 : 30)*grey,lt ? 17 : 93,all,7,dir)
         let muted=M.tune(H,lt ? 12 : 10,lt ? 44 : 66,glows+[card,soft2],4.6,dir)
@@ -171,16 +208,38 @@ struct ThemePalette: Equatable {
             if L-x <= 9 { fl=x } else { on=M.con(a,M.inkDark) >= 4.55 ? M.inkDark : ThemeRGB(0,0,0) }
         }
         let fill=M.rgb(H,S,fl)
-        // The hero gradient: the same colour leaning a few degrees warmer; flat at no glow.
-        let g=M.ramp(f,0.12,1),h2=H+18*g,s2=min(100,S+10*g),shape={ (c:ThemeRGB) in M.minCon(c,[card,bg]) >= 3.05 }
+        // The hero gradient: the same colour leaning a few degrees warmer; flat up to 33%, as the defaults are.
+        let g=up,h2=H+10*g,s2=min(100,S+6*g),shape={ (c:ThemeRGB) in M.minCon(c,[card,bg]) >= 3.05 }
         let fill2=g > 0 ? M.seek(h2,s2,min(fl+9*g,74),{ M.con($0,on) >= 4.55 && shape($0) },fill) : fill
         var accent2=g > 0 ? M.seek(h2,s2,L,shape,a) : a
         var thumb=M.minCon(M.white,[a,accent2]) >= 3 ? M.white : M.inkDark
         if M.minCon(thumb,[a,accent2]) < 3 { accent2=a;thumb=M.con(a,M.white) >= 3 ? M.white : M.inkDark }
         let danger=M.tune(358,lt ? 72 : 90,lt ? 52 : 68,glows+[card],4.6,dir)
-        return ThemePalette(bg:bg,bg2:bg2,glow2:glow2,glow3:glow3,card:card,soft2:soft2,line:line,accent:a,accent2:accent2,fill:fill,fill2:fill2,on:on,
-                            ink:ink,thumb:thumb,off:off,edge:edge,text:text,muted:muted,danger:danger,soft:soft,soft3:soft3,
-                            glow:glowColour,glowAlpha:glowAlpha,glowRadius:240*(1+0.45*M.ramp(f,1/3,1)),wash2:wash2,wash3:wash3,okBlend:true)
+        var p=ThemePalette(bg:bg,bg2:bg2,glow2:glow2,glow3:glow3,card:card,soft2:soft2,line:line,accent:a,accent2:accent2,fill:fill,fill2:fill2,on:on,
+                           ink:ink,thumb:thumb,off:off,edge:edge,text:text,muted:muted,danger:danger,soft:soft,soft3:soft3,
+                           glow:glowColour,glowAlpha:glowAlpha,glowRadius:240*(1+0.45*up),wash2:wash2,wash3:wash3,okBlend:true)
+        p.stick(a)
+        return p
+    }
+    /// A default's colours at another glow (section 0 of the 1.6.7.4 spec): above its own glow only the light grows
+    /// (wider, a little stronger, a soft band across the top from 50%); below it the surfaces fade towards grey at the same
+    /// luminance, as a derived theme's do. At exactly the default's glow it is the literal palette.
+    static func family(app:ThemePalette,preset:BunniTheme.Preset,dark:Bool,glow f:Double)->ThemePalette {
+        typealias M=ThemeMath
+        let f0=preset.glow,lt = !dark,up=M.ramp(f,f0,1),down=f < f0 ? f/f0 : 1
+        var p=app
+        if down < 1 {
+            let keep=0.12+0.88*down
+            for k:WritableKeyPath<ThemePalette,ThemeRGB> in [\.bg,\.card,\.soft2,\.line,\.text,\.muted,\.soft,\.soft3,\.off,\.edge] {
+                p[keyPath:k]=M.rehue(p[keyPath:k],hue:M.hsl(p[keyPath:k]).h,strength:keep)
+            }
+        }
+        p.glowAlpha=app.glowAlpha*down+(lt ? 0.06 : 0.04)*up
+        p.glowRadius=240*(1+0.45*up)
+        p.wash2=(lt ? 0.14 : 0.07)*M.ramp(f,max(0.5,f0),1)
+        p.wash3=0
+        p.bg2=M.mix(p.bg,p.glow,p.glowAlpha);p.glow2=M.mix(p.bg,p.glow,p.wash2);p.glow3=p.bg
+        return p
     }
     /// The two defaults as the mockup's table has them (the app draws them from its literal colours, BunniLook.swift).
     enum Soft { case hex(UInt32), tint(UInt32,Double) }
@@ -189,9 +248,11 @@ struct ThemePalette: Equatable {
         typealias M=ThemeMath
         let b=M.hex3(bg),c=M.hex3(card),a=M.hex3(accent)
         let s:ThemeRGB={ switch soft { case .hex(let v): M.hex3(v); case .tint(let v,let t): M.mix(c,M.hex3(v),t) } }()
-        return ThemePalette(bg:b,bg2:M.mix(b,M.hex3(glow),glowAlpha),glow2:b,glow3:b,card:c,soft2:M.mix(c,M.hex3(soft2.0),soft2.1),line:M.mix(c,M.hex3(line.0),line.1),
-                            accent:a,accent2:a,fill:a,fill2:a,on:M.hex3(on),ink:M.hex3(ink),thumb:M.white,off:M.hex3(off),edge:M.mix(c,M.hex3(edge.0),edge.1),
-                            text:M.hex3(text),muted:M.hex3(muted),danger:M.hex3(danger),soft:s,soft3:s,glow:M.hex3(glow),glowAlpha:glowAlpha,glowRadius:240)
+        var p=ThemePalette(bg:b,bg2:M.mix(b,M.hex3(glow),glowAlpha),glow2:b,glow3:b,card:c,soft2:M.mix(c,M.hex3(soft2.0),soft2.1),line:M.mix(c,M.hex3(line.0),line.1),
+                           accent:a,accent2:a,fill:a,fill2:a,on:M.hex3(on),ink:M.hex3(ink),thumb:M.white,off:M.hex3(off),edge:M.mix(c,M.hex3(edge.0),edge.1),
+                           text:M.hex3(text),muted:M.hex3(muted),danger:M.hex3(danger),soft:s,soft3:s,glow:M.hex3(glow),glowAlpha:glowAlpha,glowRadius:240)
+        p.stick(a)
+        return p
     }
 }
 
@@ -343,8 +404,11 @@ struct ThemeColours: Equatable {
     private(set) var colours:ThemeColours
     private(set) var glow:Double
     var motion:Motion { didSet { defaults.set(motion.rawValue,forKey:Keys.motion) } }
-    /// Exactly one of the defaults: the app draws that app's own colours.
+    /// Exactly one of the defaults, colour and glow (the card's summary, the B and R rings).
     private(set) var preset:Preset?
+    /// The default the app draws with its own literal colours: a default's colour at its glow or more (the glow dial
+    /// changes only the light, never the colours). Everything that draws colours asks this, not `preset`.
+    private(set) var look:Preset?
     private(set) var lightPalette:ThemePalette
     private(set) var darkPalette:ThemePalette
     /// When a change last landed (the "Breath" motion), and where it played from.
@@ -364,7 +428,7 @@ struct ThemeColours: Equatable {
         let g=(defaults.object(forKey:Keys.glow) as? Double).flatMap { $0.isFinite && $0 >= 0 && $0 <= 1 ? $0 : nil } ?? 1/3
         colours=c;glow=g
         motion=Motion(rawValue:defaults.string(forKey:Keys.motion) ?? "") ?? .breath
-        preset=Self.exact(c,g)
+        preset=Self.exact(c,g);look=Self.look(c,g)
         lightPalette=Self.palette(dark:false,c,g);darkPalette=Self.palette(dark:true,c,g)
     }
     /// A default's stored state: Together, Dark the app's accent, Light the closest colour it can read, its glow.
@@ -380,6 +444,13 @@ struct ThemeColours: Equatable {
         let d=ThemeMath.hex(c.dark)
         return [Preset.bunni,.recall].first { $0.hex == d && abs(glow-$0.glow) < 0.005 }
     }
+    /// The default whose colours are in use, whatever the glow (Together, Dark's colour the default's).
+    static func family(_ c:ThemeColours)->Preset? {
+        guard c.linked else { return nil }
+        let d=ThemeMath.hex(c.dark)
+        return [Preset.bunni,.recall].first { $0.hex == d }
+    }
+    static func look(_ c:ThemeColours,_ glow:Double)->Preset? { family(c).flatMap { glow >= $0.glow-0.005 ? $0 : nil } }
     static let apps:[Preset:(light:ThemePalette,dark:ThemePalette)]=[
         .recall:(ThemePalette.app(bg:0xF9F7F4,card:0xFFFFFF,accent:0xFF9E1A,on:0x26211A,ink:0xA35700,text:0x262626,muted:0x808080,glow:0xFF9E1A,glowAlpha:0.13,soft:.tint(0xFF9E1A,0.09),
                                   soft2:(0x808080,0.12),off:0xD9D9DB,edge:(0x000000,0.2),line:(0x000000,0.05),danger:0xD92E29),
@@ -392,21 +463,27 @@ struct ThemeColours: Equatable {
     ]
     static func palette(dark:Bool,_ c:ThemeColours,_ glow:Double)->ThemePalette {
         if let preset=exact(c,glow),let app=apps[preset] { return dark ? app.dark : app.light }
+        if let preset=family(c),let app=apps[preset] { return ThemePalette.family(app:dark ? app.dark : app.light,preset:preset,dark:dark,glow:glow) }
         return ThemePalette.derived(dark:dark,c[dark],glow:glow)
     }
     func palette(_ scheme:ColorScheme)->ThemePalette { scheme == .dark ? darkPalette : lightPalette }
 
     /// A change while it's being made: every view follows, nothing is saved yet.
-    func preview(_ c:ThemeColours,glow g:Double) {
+    func preview(_ c:ThemeColours,glow g:Double) { BunniPerf.time("preview") { change(c,glow:g) } }
+    private func change(_ c:ThemeColours,glow g:Double) {
         let g=ThemeMath.clamp(g,0,1)
         guard c != colours || g != glow else { return }
         colours=c;glow=g
-        let p=Self.exact(c,g)
+        let p=Self.exact(c,g),k=Self.look(c,g)
         if p != preset { preset=p }
+        let bar=(look,lightPalette.bg,lightPalette.card,darkPalette.bg,darkPalette.card),accents=(lightPalette.accent,darkPalette.accent,look)
+        if k != look { look=k }
         let l=Self.palette(dark:false,c,g),d=Self.palette(dark:true,c,g)
         if l != lightPalette { lightPalette=l }
         if d != darkPalette { darkPalette=d }
-        Bunni.refreshTitleBar()
+        if accents != (l.accent,d.accent,k) { Bunni.forgetThemed() }
+        // The title bar only when what it shows changed (setting it redraws the window's frame).
+        if bar != (k,l.bg,l.card,d.bg,d.card) { Bunni.refreshTitleBar() }
     }
     /// The change landed (a gesture ended): saved, and the motion plays once.
     func commit(motion play:Bool=true) {

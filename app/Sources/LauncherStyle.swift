@@ -31,17 +31,14 @@ enum LauncherStyle {
     }
 }
 struct LauncherBackground: View {
-    /// The home screen's glow sits lower, behind Play and the Discord panel (Bunni).
-    var home=false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body:some View {
         // Bunni: the ground and its light as one dithered picture (BunniSpread.swift); the glow's reach follows the theme.
         Group {
             if reduceTransparency { LauncherStyle.ground(scheme) }
-            else { BunniSpread { size,p in .launcher(size,radius:p.glowRadius,home:home) } }
+            else { BunniSpread { size,p in .launcher(size,radius:p.glowRadius) } }
         }
-            .overlay(alignment:.top) { BunniBloom() }
             .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -79,12 +76,14 @@ struct LauncherPanel<Content:View>: View {
     var inset:CGFloat=20
     @ViewBuilder let content:Content
     var body:some View {
-        // Full glow (Bunni's theme): the edge takes a faint tint of the accent, with a soft tinted shadow.
-        let shape=RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous),rich=Bunni.rich
+        // Above the theme's own glow (Bunni): depth, growing with it: a neutral shadow under the card, narrower than it so
+        // a scroll view never cuts it, and a faint accent rim.
+        let shape=RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous),depth=Bunni.depth
         content.padding(inset).frame(maxWidth:.infinity,alignment:.leading)
             .background(LauncherStyle.surface(scheme),in:shape)
-            .overlay { shape.strokeBorder(rich ? Bunni.rim : .primary.opacity(0.05),lineWidth:1) }
-            .shadow(color:rich ? Bunni.shadow.opacity(0.5) : .clear,radius:rich ? 13 : 0,y:rich ? 10 : 0)
+            .background { if depth > 0 { BunniCardShadow(shape:shape) } }
+            .overlay { shape.strokeBorder(.primary.opacity(0.05),lineWidth:1) }
+            .overlay { if depth > 0 { shape.strokeBorder(Bunni.rim,lineWidth:1) } }
     }
 }
 struct LauncherPrimaryAction: View {
@@ -146,7 +145,7 @@ private struct LauncherActionStyle: ButtonStyle {
         configuration.label.frame(minWidth:200,minHeight:46).padding(.horizontal,16)
             .foregroundStyle(enabled ? text : Color.secondary)
             .background(enabled ? fill.map { AnyShapeStyle($0) } ?? Bunni.fillStyle : AnyShapeStyle(Color.secondary.opacity(0.12)),in:Capsule())
-            .shadow(color:enabled && fill == nil && Bunni.rich ? Bunni.shadow : .clear,radius:6,y:5)
+            .shadow(color:enabled && fill == nil && Bunni.depth > 0 ? Bunni.fillShadow : .clear,radius:4,y:2)
             .contentShape(Capsule())
             .overlay { Capsule().strokeBorder(focused ? Color.primary.opacity(0.8) : .clear,lineWidth:2).padding(3) }
             .opacity(configuration.isPressed ? 0.82 : 1)
@@ -167,7 +166,7 @@ struct AccentButtonStyle: ButtonStyle {
             .frame(minHeight:large ? 32 : 22)
             .foregroundStyle(enabled ? LauncherStyle.ink : Color.secondary)
             .background(enabled ? Bunni.fillStyle : AnyShapeStyle(Color.secondary.opacity(0.12)),in:Capsule())
-            .shadow(color:enabled && Bunni.rich ? Bunni.shadow : .clear,radius:6,y:5)
+            .shadow(color:enabled && Bunni.depth > 0 ? Bunni.fillShadow : .clear,radius:4,y:2)
             .contentShape(Capsule())
             .overlay { Capsule().strokeBorder(focused ? Color.primary.opacity(0.8) : .clear,lineWidth:2).padding(-3) }
             .opacity(configuration.isPressed ? 0.82 : 1)
