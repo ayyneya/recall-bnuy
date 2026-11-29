@@ -886,7 +886,7 @@ final class AppModel {
                 }
                 update = .downloading(0)
                 let work=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask)[0].appendingPathComponent("org.overwatch2mac.launcher/update")
-                try await UpdateInstaller.install(item,over:Bundle.main.bundleURL,team:team,identifier:identifier,work:work) { fraction in
+                try await BunniUpdate.install(item,over:Bundle.main.bundleURL,team:team,identifier:identifier,work:work) { fraction in
                     Task { @MainActor in if case .downloading=self.update { self.update = .downloading(fraction) } }
                 }
                 update = .installing

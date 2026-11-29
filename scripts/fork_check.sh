@@ -14,6 +14,9 @@ for test in SupportReportTests HelpSearchTests LogBundleTests UpdateOfferTests M
 done
 swiftc "${flags[@]}" app/Sources/Localization.swift app/Sources/Brand.swift app/Sources/SetupService.swift app/Sources/UpdateService.swift tests/UpdateServiceTests.swift -o "$scratch/update"
 "$scratch/update"
+swiftc "${flags[@]}" app/Sources/Localization.swift app/Sources/Brand.swift app/Sources/SetupService.swift app/Sources/UpdateService.swift app/Sources/Bunni/BunniDelta.swift app/Sources/Bunni/BunniUpdate.swift tests/BunniDeltaTests.swift -o "$scratch/delta"
+"$scratch/delta"
+BUNNI_DELTA_HARNESS="$scratch/delta" python3 tests/test_fork_delta.py
 python3 tests/test_discord.py
 python3 tests/test_localization.py
 python3 tests/run_advanced_settings.py

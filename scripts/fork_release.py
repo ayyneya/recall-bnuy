@@ -67,7 +67,9 @@ def build(args):
     info = plistlib.loads(info_path.read_bytes())
     # Its own app ID, so macOS gives Bunni its own permissions (Input Monitoring, Microphone) beside Recall's; the game,
     # its shaders and the Battle.net sign-in stay in the shared data folder (Bunni.adoptRecallSettings).
-    info.update(CFBundleIdentifier=IDENTIFIER, CFBundleName=NAME, CFBundleDisplayName=NAME, CFBundleShortVersionString=args.version)
+    # BunniDeltaFormat: this app can apply update patches of that format (scripts/fork_delta.py makes them only from such bases).
+    info.update(CFBundleIdentifier=IDENTIFIER, CFBundleName=NAME, CFBundleDisplayName=NAME, CFBundleShortVersionString=args.version,
+                BunniDeltaFormat=1)
     info_path.write_bytes(plistlib.dumps(info))
     (args.output/'app.entitlements').write_bytes(plistlib.dumps(ENTITLEMENTS))
 

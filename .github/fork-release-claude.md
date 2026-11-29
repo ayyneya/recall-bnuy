@@ -5,7 +5,7 @@ Goal: `/usr/local/bin/fork-check` passes (run exactly that; it runs `scripts/for
 Rules:
 - Keep both sides of every conflict. Recall's own new work always stays.
 - The Discord feature lives in `app/Sources/Discord/`. If Recall gains its own smaller Discord code (`app/Sources/DiscordPresence.swift`, `app/Sources/DiscordFeature.swift`, a Discord switch in Settings, an invite card), the full version wins: remove Recall's copy and its hooks, keep this branch's, and keep Recall's other changes in those files.
-- Keep what makes this the fork's build: `Brand.forkPath`, updates and pictures from the fork, the certificate check in `UpdateService.swift`, the `fork_*` scripts and `.github`.
+- Keep what makes this the fork's build: `Brand.forkPath`, updates and pictures from the fork, the certificate check in `UpdateService.swift`, the `BunniUpdate.install` call in `AppModel.installUpdate` and `BunniUpdateSource(update:item)` in the update sheet (delta updates), the `fork_*` scripts and `.github`.
 - Change as little as you can. No refactoring, no new features, and no removing or weakening a test to make it pass. If a test fails because Recall changed on purpose, update the test to match.
 - Never remove a Discord feature to make something compile.
 - Don't commit or push: the job commits for you. Use `git rm` to delete a file. Only `/usr/local/bin/fork-check`, plain `git status`, plain `git diff`, `git rm` and your file tools work here. The release files (`.github`, `scripts/fork_*`) are off limits: a merge that changes them is refused.
