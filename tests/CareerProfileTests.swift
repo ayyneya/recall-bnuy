@@ -260,13 +260,13 @@ final class FakeOverFast {
         fake.answers[summaryPath]=CareerProfile.Response(status:404,headers:[:],body:json(["error":"Player not found","retry_after":5400]))
         (status,card)=look(profile,"Player#1234",at(60))
         precondition(status == .unavailable && fake.requests.count == 9 && card?.rank?.role == .tank)
-        (status,card)=look(profile,"Player#1234",at(149))
+        (status,card)=look(profile,"Player#1234",at(69))
         precondition(status == .unavailable && fake.requests.count == 9 && card?.rank?.role == .tank)
-        // Too many asks (OverFast's or Blizzard's): its Retry-After, and nothing before it.
+        // Too many asks (OverFast's or Blizzard's): its Retry-After (ten minutes at most), and nothing before it.
         fake.answers[summaryPath]=CareerProfile.Response(status:503,headers:["Retry-After":"3600"],body:Data())
         (status,_)=look(profile,"Player#1234",at(151))
         precondition(status == .unavailable && fake.requests.count == 10)
-        (status,card)=look(profile,"Player#1234",at(210))
+        (status,card)=look(profile,"Player#1234",at(160))
         precondition(status == .unavailable && fake.requests.count == 10 && card?.rank?.role == .tank,"what was kept still shows")
         // A server error, or no answer: asked again at the next lookup after ten minutes, never in a loop.
         fake.answers[summaryPath]=CareerProfile.Response(status:500,headers:[:],body:Data())
@@ -300,13 +300,13 @@ final class FakeOverFast {
         fake.answers["/players/Other-5678"]=fake.ok(wholeProfile(competitive:Mode(played:2,won:2),quickplay:Mode(played:1,won:1)))
         (status,card)=look(profile,"Other#5678",at(268))
         precondition(fake.requests.count == 23 && card?.last?.rank?.division == "platinum" && card?.last?.promoted == true,String(describing:card?.last))
-        // A Retry-After that isn't a time waits a day at most, and the record is kept.
+        // A Retry-After that isn't a time waits ten minutes at most, and the record is kept.
         fake.answers["/players/Other-5678/summary"]=CareerProfile.Response(status:429,headers:["Retry-After":"inf"],body:Data())
         (status,_)=look(profile,"Other#5678",at(279))
         precondition(status == .unavailable && profile.lastCode == 429)
-        (status,_)=look(profile,"Other#5678",at(279+24*60))
-        precondition(fake.requests.count == 25,"asked again after a day")
-        // The Mac's clock set back a day: its wait is two days off and its last look in the future, so it asks.
+        (status,_)=look(profile,"Other#5678",at(289))
+        precondition(fake.requests.count == 25,"asked again after ten minutes")
+        // The Mac's clock set back: its wait is twenty minutes off and its last look in the future, so it asks.
         fake.answers["/players/Other-5678/summary"]=fake.ok(summary(updated:400,tank:("platinum",5),open:nil))
         (status,_)=look(profile,"Other#5678",at(279))
         precondition(fake.requests.count == 26,"asked again: \(fake.requests.count)")

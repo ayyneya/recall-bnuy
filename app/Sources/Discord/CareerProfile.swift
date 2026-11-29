@@ -309,8 +309,9 @@ final class CareerProfile {
     typealias Fetch=(URL)->Response?
     /// One lookup in this long at most: OverFast's own cache time, so asking sooner learns nothing.
     static let fresh:TimeInterval=600
-    /// The longest wait OverFast can ask for; one further off (a clock set back) is let go.
-    static let longestWait:TimeInterval=86_400
+    /// The longest a lookup waits, whatever OverFast asks (its not-found wait grows with each miss): ten minutes. One
+    /// further off (a clock set back, or an earlier build's long wait) is let go.
+    static let longestWait:TimeInterval=600
     /// The hero list is asked for again after this (new heroes come with seasons).
     static let heroesKept:TimeInterval=7*24*3600
 
@@ -518,7 +519,7 @@ final class CareerProfile {
                 record.notFound=true
                 finish(.notFound(until:record.waitUntil!),nil)
             case 429,503:
-                // Too many asks (OverFast's or Blizzard's): its Retry-After (a minute to a day), and nothing before.
+                // Too many asks (OverFast's or Blizzard's): its Retry-After (a minute to ten), and nothing before.
                 let after=answer.headers.first { $0.key.lowercased() == "retry-after" }.flatMap { Double($0.value) }.flatMap { $0.isFinite ? $0 : nil } ?? Self.fresh
                 record.waitUntil=now.addingTimeInterval(min(max(after,60),Self.longestWait))
                 finish(.unavailable,card())
