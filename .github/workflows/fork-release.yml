@@ -158,7 +158,7 @@ jobs:
           tar -xf "$RUNNER_TEMP/build.tar" -C "$RUNNER_TEMP/out"
           git fetch "$RUNNER_TEMP/out/merged.bundle" HEAD:refs/heads/merged
           git merge-base --is-ancestor origin/bnuy merged
-          changed=$(git diff --name-only origin/bnuy merged -- .github/workflows .github/fork-release-claude.md scripts/fork_check.sh scripts/fork_release.py scripts/fork_certificate.sh)
+          changed=$(git diff --name-only origin/bnuy merged -- .github/workflows .github/fork-release-claude.md scripts/fork_check.sh scripts/fork_release.py scripts/fork_certificate.sh scripts/fork_delta.py scripts/fork_delta.c)
           if [ -n "$changed" ]; then echo "The merge changed: $changed"; exit 1; fi
       - name: Sign and package
         env:
@@ -193,6 +193,13 @@ jobs:
           image=Recall-$VERSION.dmg
           hdiutil create -quiet -volname "Recall (Bunni)" -fs HFS+ -format UDZO -srcfolder "$RUNNER_TEMP/stage" "$out/$image"
           (cd "$out" && shasum -a 256 "$image" > "$image.sha256")
+      - name: Make update patches
+        # Small downloads for people a few versions behind (docs/bunni-delta-updates-spec.md). Never holds up a release.
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/fork_delta.py release --image "$RUNNER_TEMP/out/Recall-$VERSION.dmg" --version "$VERSION" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/out/delta"
       - name: Publish
         if: env.PUBLISH == 'true'
         env:
@@ -231,6 +238,15 @@ jobs:
           """)
           NOTES
           gh release create "v$VERSION" "$out/Recall-$VERSION.dmg" "$out/Recall-$VERSION.dmg.sha256" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse merged)" --title "Recall (Bunni) ${VERSION/-bunni/}" --notes-file "$RUNNER_TEMP/notes.md" --latest
+      - name: Attach update patches
+        if: env.PUBLISH == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/out/delta/*.delta1)
+          [ ${#files[@]} -eq 0 ] || gh release upload "v$VERSION" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
   report:
     needs: [check, build, publish]
     if: failure() && (github.event_name == 'schedule' || inputs.publish)

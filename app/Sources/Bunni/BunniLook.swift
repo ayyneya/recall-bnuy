@@ -783,14 +783,23 @@ struct BunniRecallMark: View {
             .clipShape(RoundedRectangle(cornerRadius:side*185.4/824,style:.continuous)).accessibilityHidden(true)
     }
 }
-/// Under the update prompt's heading: where the update comes from.
+/// Under the update prompt's heading: where the update comes from, and how much it downloads (a patch when the release
+/// has one for this version, else the disk image: BunniDeltaOffer).
 struct BunniUpdateSource: View {
+    var update:AvailableUpdate?=nil
     @Environment(\.colorScheme) private var scheme
     var body:some View {
-        HStack(spacing:6) {
-            BunniGitHubMark().fill(Bunni.pink(scheme)).frame(width:14,height:14).accessibilityHidden(true)
-            Text(L("From {0}’s GitHub, signed with {0}’s certificate",Brand.forkName))
-        }.font(LauncherStyle.font(12.5)).foregroundStyle(Bunni.pink(scheme)).frame(maxWidth:.infinity)
+        VStack(spacing:3) {
+            HStack(spacing:6) {
+                BunniGitHubMark().fill(Bunni.pink(scheme)).frame(width:14,height:14).accessibilityHidden(true)
+                Text(L("From {0}’s GitHub, signed with {0}’s certificate",Brand.forkName))
+            }.font(LauncherStyle.font(12.5)).foregroundStyle(Bunni.pink(scheme))
+            if let update,let size=BunniDeltaOffer.shared.sizes[update.version] {
+                Text(L("Download size: {0}",ByteCountFormatter.string(fromByteCount:size,countStyle:.file)))
+                    .font(LauncherStyle.font(12)).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }.frame(maxWidth:.infinity)
+            .task(id:update?.version) { await BunniDeltaOffer.shared.look(update) }
     }
 }
 

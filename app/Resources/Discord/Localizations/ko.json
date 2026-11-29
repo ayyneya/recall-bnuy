@@ -597,6 +597,7 @@
         "From {0}": "{0}의 변경 사항",
         "From {0} {1}": "{0} {1}의 변경 사항",
         "From {0}’s GitHub, signed with {0}’s certificate": "{0}의 GitHub에서 받으며, {0}의 인증서로 서명되어 있습니다",
+        "Download size: {0}": "다운로드 크기: {0}",
         "Customize your Discord card, and share codes": "Discord 카드 꾸미기와 공유 코드",
         "Nothing is slowing Overwatch down.": "오버워치를 느리게 하는 것이 없습니다.",
         "Shows each one, with what you can do about it": "각 항목과 할 수 있는 조치를 보여 줍니다",

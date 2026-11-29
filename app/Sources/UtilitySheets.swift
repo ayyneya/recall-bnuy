@@ -1270,7 +1270,7 @@ struct UpdateSheet:View {
             switch model.update {
             case .available(let item):
                 SheetHero(symbol:"arrow.down.circle",title:L("Update available"),subtitle:L("{0} {1} is ready to install. You have {2}.",Brand.forkName,Bunni.shown(item.version),Bunni.version))
-                BunniUpdateSource().padding(.top,-16)
+                BunniUpdateSource(update:item).padding(.top,-16)
                 if !item.notes.isEmpty {
                     BunniNotesPanel(raised:true,title:L("What’s new"),items:item.notes.map { ("",$0,$0) },bullets:true)
                 } else {
