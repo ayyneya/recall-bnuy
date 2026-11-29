@@ -261,7 +261,7 @@ struct Wordmark:View {
                     Color.clear.frame(width:height,height:height).overlay(alignment:.bottomTrailing) {
                         Image(systemName:badge).font(.system(size:height*0.2,weight:.semibold))
                             .foregroundStyle(LauncherStyle.ink).frame(width:height*0.4,height:height*0.4)
-                            .background(LauncherStyle.accent,in:Circle())
+                            .background(LauncherStyle.fill,in:Circle())
                             .overlay { Circle().strokeBorder(.background,lineWidth:2) }
                             .offset(x:height*0.08,y:height*0.04)
                     }

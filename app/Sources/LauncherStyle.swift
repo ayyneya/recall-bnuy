@@ -4,8 +4,10 @@ import AppKit
 // Shared visual vocabulary. The system font (SF Pro) needs no bundled font or
 // download and matches the menus, sheets and alerts macOS draws.
 enum LauncherStyle {
-    static let accent=Bunni.accent
-    static let ink=Color(red:0.15,green:0.13,blue:0.10)
+    /// The theme colour (Bunni: BunniTheme.swift), and a button's fill and its label.
+    static var accent:Color { Bunni.accent }
+    static var fill:Color { Bunni.fill }
+    static var ink:Color { Bunni.onFill }
     static let contentWidth:CGFloat=440
     static let radius:CGFloat=22
     /// Every pop-up (sheet) is this wide. The large ones (Settings, Help & FAQ, About, Licenses)
@@ -34,30 +36,26 @@ struct LauncherBackground: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     var body:some View {
-        LauncherStyle.ground(scheme)
-            .overlay(alignment:.top) {
-                if !reduceTransparency {
-                    RadialGradient(colors:[Bunni.glow(scheme),.clear],center:.center,startRadius:10,endRadius:240)
-                        .frame(width:520,height:420).offset(x:home ? -22 : 0,y:home ? 149 : -90)
-                }
-            }
+        // Bunni: the ground and its light as one dithered picture (BunniSpread.swift); the glow's reach follows the theme.
+        Group {
+            if reduceTransparency { LauncherStyle.ground(scheme) }
+            else { BunniSpread { size,p in .launcher(size,radius:p.glowRadius,home:home) } }
+        }
+            .overlay(alignment:.top) { BunniBloom() }
             .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 struct AppArtwork: View {
     var size:CGFloat=128
     var badge:String?
-    private var artwork:NSImage {
-        Bundle.main.url(forResource:"AppIcon",withExtension:"icns").flatMap { NSImage(contentsOf:$0) }
-            ?? NSImage(named:NSImage.applicationIconName) ?? NSImage()
-    }
     var body:some View {
-        Image(nsImage:artwork).resizable().interpolation(.high).frame(width:size,height:size)
+        // Bunni: the neutral logo, as the icon's rounded square sits inside its frame (824 of 1024).
+        BunniIcon(side:size*824/1024).frame(width:size,height:size)
             .overlay(alignment:.bottomTrailing) {
                 if let badge {
                     Image(systemName:badge).font(.system(size:22,weight:.semibold))
                         .foregroundStyle(LauncherStyle.ink).frame(width:44,height:44)
-                        .background(LauncherStyle.accent,in:Circle()).offset(x:8,y:4)
+                        .background(LauncherStyle.fill,in:Circle()).offset(x:8,y:4)
                 }
             }.accessibilityHidden(true)
     }
@@ -81,9 +79,12 @@ struct LauncherPanel<Content:View>: View {
     var inset:CGFloat=20
     @ViewBuilder let content:Content
     var body:some View {
+        // Full glow (Bunni's theme): the edge takes a faint tint of the accent, with a soft tinted shadow.
+        let shape=RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous),rich=Bunni.rich
         content.padding(inset).frame(maxWidth:.infinity,alignment:.leading)
-            .background(LauncherStyle.surface(scheme),in:RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous))
-            .overlay { RoundedRectangle(cornerRadius:LauncherStyle.radius,style:.continuous).strokeBorder(.primary.opacity(0.05),lineWidth:1) }
+            .background(LauncherStyle.surface(scheme),in:shape)
+            .overlay { shape.strokeBorder(rich ? Bunni.rim : .primary.opacity(0.05),lineWidth:1) }
+            .shadow(color:rich ? Bunni.shadow.opacity(0.5) : .clear,radius:rich ? 13 : 0,y:rich ? 10 : 0)
     }
 }
 struct LauncherPrimaryAction: View {
@@ -135,7 +136,8 @@ struct LauncherCancelAction: View {
     }
 }
 private struct LauncherActionStyle: ButtonStyle {
-    var fill=LauncherStyle.accent
+    /// Another fill (Battle.net's blue, Cancel's red); else the theme's fill and its label.
+    var fill:Color?=nil
     var text=LauncherStyle.ink
     @Environment(\.isEnabled) private var enabled
     @Environment(\.isFocused) private var focused
@@ -143,7 +145,8 @@ private struct LauncherActionStyle: ButtonStyle {
     func makeBody(configuration:Configuration)->some View {
         configuration.label.frame(minWidth:200,minHeight:46).padding(.horizontal,16)
             .foregroundStyle(enabled ? text : Color.secondary)
-            .background(enabled ? fill : Color.secondary.opacity(0.12),in:Capsule())
+            .background(enabled ? fill.map { AnyShapeStyle($0) } ?? Bunni.fillStyle : AnyShapeStyle(Color.secondary.opacity(0.12)),in:Capsule())
+            .shadow(color:enabled && fill == nil && Bunni.rich ? Bunni.shadow : .clear,radius:6,y:5)
             .contentShape(Capsule())
             .overlay { Capsule().strokeBorder(focused ? Color.primary.opacity(0.8) : .clear,lineWidth:2).padding(3) }
             .opacity(configuration.isPressed ? 0.82 : 1)
@@ -163,7 +166,8 @@ struct AccentButtonStyle: ButtonStyle {
             .padding(.horizontal,large ? 22 : 12).padding(.vertical,large ? 8 : 4)
             .frame(minHeight:large ? 32 : 22)
             .foregroundStyle(enabled ? LauncherStyle.ink : Color.secondary)
-            .background(enabled ? LauncherStyle.accent : Color.secondary.opacity(0.12),in:Capsule())
+            .background(enabled ? Bunni.fillStyle : AnyShapeStyle(Color.secondary.opacity(0.12)),in:Capsule())
+            .shadow(color:enabled && Bunni.rich ? Bunni.shadow : .clear,radius:6,y:5)
             .contentShape(Capsule())
             .overlay { Capsule().strokeBorder(focused ? Color.primary.opacity(0.8) : .clear,lineWidth:2).padding(-3) }
             .opacity(configuration.isPressed ? 0.82 : 1)

@@ -10,13 +10,14 @@ extension Color {
     static func rgb(_ r:Double,_ g:Double,_ b:Double)->Color { Color(red:r/255,green:g/255,blue:b/255) }
 }
 extension DiscordColors {
-    /// What's chosen in Customize's lists, rings and counts.
-    static let accent=pair((255,150,96),(222,96,36))
+    /// What's chosen in Customize's lists, rings and counts. Customize's base colours follow Bunni's theme colour
+    /// (BunniTheme.swift) at the same luminance, so every contrast stays; its ribbon, frame and banner stay as they are.
+    static var accent:Color { Bunni.themed(dark:(255,150,96),light:(222,96,36)) ?? pair((255,150,96),(222,96,36)) }
     /// Links and the breadcrumb.
-    static let link=pair((255,152,104),(186,70,16))
+    static var link:Color { Bunni.themed(dark:(255,152,104),light:(186,70,16)) ?? pair((255,152,104),(186,70,16)) }
     /// Customize's buttons, and the same a little lighter while pointed at.
-    static let fill=Color.rgb(236,106,46)
-    static let fillHover=Color.rgb(246,120,58)
+    static var fill:Color { Bunni.themed(dark:(236,106,46),light:(236,106,46)) ?? Color.rgb(236,106,46) }
+    static var fillHover:Color { Bunni.themed(dark:(246,120,58),light:(246,120,58)) ?? Color.rgb(246,120,58) }
     /// The design's text on dark: white with a touch of blue at the given strength (black in light mode).
     static func ink(_ alpha:Double)->Color {
         Color(nsColor:NSColor(name:nil) { appearance in

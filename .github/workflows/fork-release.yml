@@ -13,6 +13,10 @@ on:
         description: Release even with no new Recall version (the next number, like 1.6.7-bunni.2)
         type: boolean
         default: false
+      notes:
+        description: One line for What's new (empty = automatic)
+        type: string
+        default: ''
 concurrency:
   group: fork-release
 permissions:
@@ -193,6 +197,7 @@ jobs:
         if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
         run: |
           out=$RUNNER_TEMP/out
           git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" merged:bnuy
@@ -200,7 +205,7 @@ jobs:
           # Before the first release there is none: its notes list Bunni's changes since plain Recall (main).
           last=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
           # One plain line, not commit titles (neya edits the page by hand when there's more to say).
-          if [ "${last%%-*}" = "$TAG" ]; then echo "- Small fixes"; else echo "- Updated to Recall ${TAG#v}"; fi > "$RUNNER_TEMP/changes.md"
+          if [ -n "$NOTES" ]; then echo "- $NOTES"; elif [ "${last%%-*}" = "$TAG" ]; then echo "- Small fixes"; else echo "- Updated to Recall ${TAG#v}"; fi > "$RUNNER_TEMP/changes.md"
           # The app shows the bullets under the first "What's new". Recall's notes stay whole except its own download's
           # checksum, and names lose their @ so this release doesn't mention those people.
           python3 - <<'NOTES'

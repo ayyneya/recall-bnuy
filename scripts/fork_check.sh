@@ -5,7 +5,7 @@ scratch=$(mktemp -d);trap 'rm -rf "$scratch"' EXIT
 flags=(-O -target arm64-apple-macos26.5 -parse-as-library)
 sources=$(find app/Sources -name '*.swift' ! -name Main.swift | sort)
 swiftc "${flags[@]}" $sources app/Sources/Main.swift -o "$scratch/app"
-for test in SupportReportTests HelpSearchTests LogBundleTests UpdateOfferTests MacOSShadersTests;do
+for test in SupportReportTests HelpSearchTests LogBundleTests UpdateOfferTests MacOSShadersTests BunniThemeTests;do
     mkdir -p "$scratch/$test"
     # The support report test runs as a process named ow2-setup.
     binary=$scratch/$test/$([ $test = SupportReportTests ] && echo ow2-setup || echo run)

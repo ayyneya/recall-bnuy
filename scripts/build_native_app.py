@@ -125,7 +125,7 @@ def build(output,workspace,runtime_archive,icon=None,identity=None,preview=False
     for name in RESOURCES:
         shutil.copy2(ROOT/'app/Resources'/name,resources/name)
     for path in sorted((ROOT/'app/Resources/Discord').glob('*.*')):shutil.copy2(path,resources/path.name)  # the Discord feature's pictures, fonts and icons
-    for name in ('Fredoka.woff2','RecallIcon.png'):shutil.copy2(ROOT/'app/Resources/Bunni'/name,resources/name)  # Bunni's look: the sticker's font, Recall's own icon
+    for name in ('Fredoka.woff2','RecallIcon.png','AppIcon.png'):shutil.copy2(ROOT/'app/Resources/Bunni'/name,resources/name)  # Bunni's look: the sticker's font, Recall's own icon, the icon the neutral logo is made from
     shutil.copy2(ROOT/'licenses/FREDOKA-OFL.txt',resources/'FREDOKA-OFL.txt')
     languages=localize(resources)
     if icon:shutil.copy2(icon,resources/'AppIcon.icns')

@@ -485,7 +485,7 @@ struct HelpSheet:View {
     private func step(_ number:Int,_ text:String)->some View {
         HStack(alignment:.firstTextBaseline,spacing:10) {
             Text("\(number)").font(LauncherStyle.font(11,.bold)).monospacedDigit().foregroundStyle(LauncherStyle.ink)
-                .frame(width:19,height:19).background(LauncherStyle.accent,in:Circle())
+                .frame(width:19,height:19).background(LauncherStyle.fill,in:Circle())
             Text(rich(text))
         }.accessibilityElement(children:.combine)
     }
@@ -572,7 +572,7 @@ struct HelpSheet:View {
     private func reportStep<Buttons:View>(_ number:Int,_ title:String,_ detail:String,@ViewBuilder buttons:()->Buttons)->some View {
         HStack(alignment:.firstTextBaseline,spacing:10) {
             Text("\(number)").font(LauncherStyle.font(11,.bold)).monospacedDigit().foregroundStyle(LauncherStyle.ink)
-                .frame(width:19,height:19).background(LauncherStyle.accent,in:Circle()).accessibilityHidden(true)
+                .frame(width:19,height:19).background(LauncherStyle.fill,in:Circle()).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:10) {
                 VStack(alignment:.leading,spacing:3) {
                     Text(title).font(LauncherStyle.font(14,.semibold))

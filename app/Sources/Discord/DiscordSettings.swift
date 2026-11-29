@@ -15,7 +15,7 @@ struct DiscordStage<Content:View,Controls:View>: View {
     var body:some View {
         // The dots and the corners sit inside the stage's one-point border, as the design's do.
         ZStack {
-            DotPattern().fill(DiscordColors.veil(0.05)).padding(1).allowsHitTesting(false)
+            DotPattern().fill(Color.white.opacity(0.05)).padding(1).allowsHitTesting(false)
             content.padding(.top,top).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
         // Off, what's on the stage blurs well away under the cover.
@@ -29,19 +29,20 @@ struct DiscordStage<Content:View,Controls:View>: View {
                 // What the stage is, on Discord's page (Customize names the card here instead).
                 if power { Text(L("In Discord")).designFont(11,.semibold).tracking(11*0.04).foregroundStyle(DiscordColors.ink(0.45)) }
                 controls
-            }.padding(.leading,11).padding(.top,9).geometryGroup()
+            }.padding(.leading,11).padding(.top,9).geometryGroup().environment(\.colorScheme,.dark)
         }
         .overlay(alignment:.topTrailing) {
             HStack(spacing:4) {
                 // Where the player is says nothing at Basic, and nothing runs while off.
                 if studio.level != .normal && studio.power { SceneChip(studio:studio).transition(.identity) }
                 if power { PowerButton(studio:studio).transition(.atOnce) }
-            }.padding(.trailing,11).padding(.top,9).geometryGroup()
+            }.padding(.trailing,11).padding(.top,9).geometryGroup().environment(\.colorScheme,.dark)
         }
         .overlay { if power && !studio.power { OffCover(studio:studio).transition(.opacity) } }
-        .background(DiscordColors.stage)
+        // The stage and its dots stay dark in every theme and in Light too (owner, November 29); the card on it follows the Mac.
+        .background(DiscordColors.stageDark)
         .clipShape(RoundedRectangle(cornerRadius:20))
-        .overlay { RoundedRectangle(cornerRadius:20).strokeBorder(DiscordColors.veil(0.06),lineWidth:1) }
+        .overlay { RoundedRectangle(cornerRadius:20).strokeBorder(Color.white.opacity(0.06),lineWidth:1) }
         .animation(.curve(.out,0.52),value:height)
         .animation(.easeOut(duration:0.3),value:studio.power)
     }
@@ -204,13 +205,19 @@ private struct DiscordGround: View {
 /// The design's light: 520 by 420 points, half above the sheet, orange round the title (out by 213) and a touch of pink
 /// (out by 239).
 private struct SettingsGlow: View {
+    @Environment(\.colorScheme) private var scheme
     var body:some View {
         let orange=Color(red:1,green:128/255,blue:64/255),pink=Color(red:1,green:92/255,blue:138/255)
+        // A theme colour of Bunni's own: its glow, in one colour family, where the design's orange and pink were.
+        if BunniTheme.shared.preset == nil {
+            BunniSpread { size,p in .discord(size,radius:p.glowRadius) }
+        } else {
         ZStack {
             RadialGradient(colors:[orange.opacity(0.13),orange.opacity(0)],center:UnitPoint(x:0.42,y:0.5),startRadius:0,endRadius:213.2)
             RadialGradient(colors:[pink.opacity(0.08),pink.opacity(0)],center:UnitPoint(x:0.62,y:0.56),startRadius:0,endRadius:239.4)
         }
         .frame(width:520,height:420).clipped().offset(y:-210)
+        }
     }
 }
 /// Settings' title and tabs drawn as SettingsSheet draws them, for the fold: the other tabs slip aside, the chosen one
@@ -807,7 +814,7 @@ struct HeaderFoldTexts: View {
     private struct Look { let size:CGFloat;let tracking:CGFloat;let weight:Int;let color:Color }
     /// As LauncherHeading draws it.
     private static let title=Look(size:28,tracking:-0.8,weight:700,color:.primary)
-    private static let link=Look(size:12,tracking:0,weight:600,color:DiscordColors.link)
+    private static var link:Look { Look(size:12,tracking:0,weight:600,color:DiscordColors.link) }
     var body:some View { text(L("Settings"),header:.title,Self.title,link:.settings) }
     @ViewBuilder private func text(_ words:String,header:HeaderFold.Text,_ look:Look,link:HeaderFold.Text)->some View {
         if let top=studio.foldFrames[header],let folded=studio.foldFrames[link] {

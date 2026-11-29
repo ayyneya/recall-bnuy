@@ -27,43 +27,142 @@ enum Bunni {
         } else { NSWorkspace.shared.open(Brand.discord) }
     }
 
-    // MARK: colours (the design's "Pastel" theme with the pink accent)
+    // MARK: colours: the design's "Pastel" theme with the pink accent (Bunni default), Recall's own colours (Recall
+    // default), or what the theme colour derives (BunniTheme.swift). Each reads the theme, so a view redraws with it.
 
-    private static func hex(_ value:UInt32,_ alpha:Double=1)->Color {
+    static func hex(_ value:UInt32,_ alpha:Double=1)->Color {
         Color(red:Double(value >> 16 & 255)/255,green:Double(value >> 8 & 255)/255,blue:Double(value & 255)/255).opacity(alpha)
     }
     private static func pick(_ scheme:ColorScheme,_ light:Color,_ dark:Color)->Color { scheme == .dark ? dark : light }
+    static func color(_ c:ThemeRGB,_ alpha:Double=1)->Color { Color(.sRGB,red:c.x/255,green:c.y/255,blue:c.z/255,opacity:alpha) }
+    static func nsColor(_ c:ThemeRGB,_ alpha:Double=1)->NSColor { NSColor(srgbRed:c.x/255,green:c.y/255,blue:c.z/255,alpha:alpha) }
+    /// A colour that is one thing in Light and another in Dark (the two modes may have their own colours).
+    static func both(_ light:ThemeRGB,_ dark:ThemeRGB,_ alpha:Double=1)->Color {
+        if light == dark { return color(light,alpha) }
+        let l=nsColor(light,alpha),d=nsColor(dark,alpha)
+        return Color(nsColor:NSColor(name:nil) { $0.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? d : l })
+    }
+    private static var theme:BunniTheme { .shared }
+    private static func token(_ s:ColorScheme,_ key:KeyPath<ThemePalette,ThemeRGB>,_ alpha:Double=1)->Color { color(theme.palette(s)[keyPath:key],alpha) }
+    private static func token(_ key:KeyPath<ThemePalette,ThemeRGB>,_ alpha:Double=1)->Color { both(theme.lightPalette[keyPath:key],theme.darkPalette[keyPath:key],alpha) }
+    static let recallAccent=Color(red:1,green:0.62,blue:0.10)
     /// The accent: buttons, the coffee cup, the update arrow, the glow (#FF5C93).
-    static let accent=hex(0xFF5C93)
-    /// The sticker's outline and strong pink fills (#D81B6A).
-    static let tag=hex(0xD81B6A)
-    static func ground(_ s:ColorScheme)->Color { pick(s,hex(0xFFF0F6),hex(0x1B1120)) }
-    static func surface(_ s:ColorScheme)->Color { pick(s,hex(0xFFFAFD),hex(0x2A1A2F)) }
-    /// Text, and its secondary level.
-    static func ink(_ s:ColorScheme)->Color { pick(s,hex(0x4B1D38),hex(0xFFEEF5)) }
-    static func secondary(_ s:ColorScheme)->Color { pick(s,hex(0x97607E),hex(0xCDA6BB)) }
-    /// Pink as text and icons: headings, the tiles' icons, links (#C2185B on light, 5.6:1).
-    static func pink(_ s:ColorScheme)->Color { pick(s,hex(0xC2185B),hex(0xFF8FB8)) }
-    /// A soft pink card (What's different).
-    static func soft(_ s:ColorScheme)->Color { pick(s,hex(0xFFE0EC),hex(0x47213A)) }
-    static func hair(_ s:ColorScheme)->Color { pick(s,hex(0xD6508C,0.14),hex(0xFF96C3,0.13)) }
-    static func glow(_ s:ColorScheme)->Color { pick(s,hex(0xFF78AF,0.22),hex(0xFF5C93,0.13)) }
+    static var accent:Color {
+        switch theme.preset { case .bunni: hex(0xFF5C93); case .recall: recallAccent; case nil: token(\.accent) }
+    }
+    /// The sticker's outline and strong fills (#D81B6A): Recall's is its accent.
+    static var tag:Color {
+        switch theme.preset { case .bunni: hex(0xD81B6A); case .recall: recallAccent; case nil: token(\.fill) }
+    }
+    static var onTag:Color { theme.preset == .bunni ? .white : onFill }
+    /// A button's fill and its label (Done, the primary action, the badges): the accent with Recall's dark ink in the
+    /// defaults; a fill the label reads on otherwise.
+    static var fill:Color { theme.preset == nil ? token(\.fill) : accent }
+    static var onFill:Color { theme.preset == nil ? token(\.on) : Color(red:0.15,green:0.13,blue:0.10) }
+    /// The fill as a shape style: from the fill to its warmer end (glow above 0.12), flat in the defaults.
+    static var fillStyle:AnyShapeStyle {
+        guard theme.preset == nil,theme.lightPalette.fill2 != theme.lightPalette.fill || theme.darkPalette.fill2 != theme.darkPalette.fill else { return AnyShapeStyle(fill) }
+        return AnyShapeStyle(LinearGradient(colors:[token(\.fill),token(\.fill2)],startPoint:.leading,endPoint:.trailing))
+    }
+    /// Full glow (0.5 and up): the fills cast a soft tinted shadow and card edges take a faint tint.
+    static var rich:Bool { theme.preset == nil && theme.glow >= 0.5 }
+    static var shadow:Color { token(\.accent,0.25+0.45*theme.glow) }
+    static var rim:Color { token(\.accent,0.55*ThemeMath.ramp(theme.glow,0.45,1)) }
+    static func ground(_ s:ColorScheme)->Color {
+        switch theme.preset {
+        case .bunni: pick(s,hex(0xFFF0F6),hex(0x1B1120))
+        case .recall: s == .dark ? Color(red:0.09,green:0.095,blue:0.105) : Color(red:0.975,green:0.970,blue:0.958)
+        case nil: token(s,\.bg)
+        }
+    }
+    static func surface(_ s:ColorScheme)->Color {
+        switch theme.preset {
+        case .bunni: pick(s,hex(0xFFFAFD),hex(0x2A1A2F))
+        case .recall: s == .dark ? Color(red:0.14,green:0.145,blue:0.16) : .white
+        case nil: token(s,\.card)
+        }
+    }
+    /// Text, and its secondary level (Recall's: the system's).
+    static func ink(_ s:ColorScheme)->Color {
+        switch theme.preset { case .bunni: pick(s,hex(0x4B1D38),hex(0xFFEEF5)); case .recall: Color(nsColor:.labelColor); case nil: token(s,\.text) }
+    }
+    static func secondary(_ s:ColorScheme)->Color {
+        switch theme.preset { case .bunni: pick(s,hex(0x97607E),hex(0xCDA6BB)); case .recall: Color(nsColor:.secondaryLabelColor); case nil: token(s,\.muted) }
+    }
+    /// The accent as text and icons: headings, the tiles' icons, links (#C2185B on light, 5.6:1).
+    static func pink(_ s:ColorScheme)->Color {
+        switch theme.preset {
+        case .bunni: pick(s,hex(0xC2185B),hex(0xFF8FB8))
+        case .recall: s == .dark ? recallAccent : Color(red:0.64,green:0.34,blue:0)
+        case nil: token(s,\.ink)
+        }
+    }
+    /// A soft card (What's different).
+    static func soft(_ s:ColorScheme)->Color {
+        switch theme.preset { case .bunni: pick(s,hex(0xFFE0EC),hex(0x47213A)); case .recall: recallAccent.opacity(0.09); case nil: token(s,\.soft) }
+    }
+    static func hair(_ s:ColorScheme)->Color {
+        switch theme.preset { case .bunni: pick(s,hex(0xD6508C,0.14),hex(0xFF96C3,0.13)); case .recall: Color.primary.opacity(0.05); case nil: token(s,\.line) }
+    }
+    /// Outlines: text fields, the chosen option, the colour field's frame.
+    static func edge(_ s:ColorScheme)->Color {
+        theme.preset == nil ? token(s,\.edge) : color((s == .dark ? apps.dark : apps.light).edge)
+    }
+    /// The segmented track, the hex field.
+    static func track(_ s:ColorScheme)->Color {
+        theme.preset == nil ? token(s,\.soft2) : color((s == .dark ? apps.dark : apps.light).soft2)
+    }
+    static func danger(_ s:ColorScheme)->Color { theme.preset == nil ? token(s,\.danger) : .red }
+    private static var apps:(light:ThemePalette,dark:ThemePalette) { BunniTheme.apps[theme.preset ?? .bunni]! }
     /// The title bar: the surface with a little of the ground.
-    static let titleBar=NSColor(name:nil) { appearance in
-        appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? NSColor(red:38/255,green:23/255,blue:43/255,alpha:1)
-            : NSColor(red:1,green:247/255,blue:251/255,alpha:1)
+    static var titleBar:NSColor {
+        switch theme.preset {
+        case .bunni:
+            return NSColor(name:nil) { appearance in
+                appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? NSColor(red:38/255,green:23/255,blue:43/255,alpha:1)
+                    : NSColor(red:1,green:247/255,blue:251/255,alpha:1)
+            }
+        case .recall: return .windowBackgroundColor
+        case nil:
+            let l=nsColor(ThemeMath.mix(theme.lightPalette.card,theme.lightPalette.bg,0.4)),d=nsColor(ThemeMath.mix(theme.darkPalette.card,theme.darkPalette.bg,0.4))
+            return NSColor(name:nil) { $0.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? d : l }
+        }
+    }
+    /// The main window's title bar follows a change of theme.
+    static func refreshTitleBar() {
+        DispatchQueue.main.async {
+            for window in NSApp?.windows ?? [] where window.title == Brand.windowTitle { window.backgroundColor=titleBar }
+        }
+    }
+    /// One of Bunni's pastel colours in the theme's hue for a mode, at the same luminance (so every contrast stays):
+    /// the Discord panel's, and Customize's base colours.
+    static func rehued(_ value:ThemeRGB,_ alpha:Double,dark:Bool)->Color {
+        let a=(dark ? theme.darkPalette : theme.lightPalette).accent,o=ThemeMath.hsl(a)
+        return color(ThemeMath.rehue(value,hue:o.h,strength:o.s/100),alpha)
+    }
+    /// Light and dark of one of those colours, as Discord's pair(dark, light) gives them: the literal in Bunni default
+    /// (and Recall default, where `defaults` says so), else in the theme's hue.
+    static func themed(dark:(Double,Double,Double),light:(Double,Double,Double),_ alpha:Double=1,keepInRecall:Bool=true)->Color? {
+        if theme.preset == .bunni || (theme.preset == .recall && keepInRecall) { return nil }
+        let pd=theme.darkPalette.accent,pl=theme.lightPalette.accent,hd=ThemeMath.hsl(pd),hl=ThemeMath.hsl(pl)
+        let d=ThemeMath.rehue(ThemeRGB(dark.0,dark.1,dark.2),hue:hd.h,strength:hd.s/100),l=ThemeMath.rehue(ThemeRGB(light.0,light.1,light.2),hue:hl.h,strength:hl.s/100)
+        return both(l,d,alpha)
     }
     /// The Discord panel in pastel: its frame, edge, embeds, text and button.
     enum Discord {
-        static func frame(_ s:ColorScheme)->Color { pick(s,hex(0xFF78AF,0.11),hex(0xFF78AF,0.06)) }
-        static func edge(_ s:ColorScheme)->Color { pick(s,hex(0xE6508C,0.26),hex(0xFF82B4,0.34)) }
-        static func embed(_ s:ColorScheme)->Color { pick(s,hex(0xFFFAFD),hex(0x301F36)) }
-        static func embedHover(_ s:ColorScheme)->Color { pick(s,hex(0xFCEDF4),hex(0x3A2741)) }
-        static func header(_ s:ColorScheme)->Color { pick(s,hex(0x8D5572),hex(0xD9B3C7)) }
-        static func text(_ s:ColorScheme)->Color { pick(s,hex(0x6A3352),hex(0xF0D7E3)) }
-        static func button(_ s:ColorScheme)->Color { pick(s,hex(0xB0628A),hex(0x6E3F58)) }
-        static func chip(_ s:ColorScheme)->Color { hex(0xFF78AF,0.18) }
-        static func chipText(_ s:ColorScheme)->Color { pick(s,hex(0xB3245F),hex(0xFFB3CF)) }
+        private static func tone(_ s:ColorScheme,_ light:UInt32,_ la:Double,_ dark:UInt32,_ da:Double)->Color {
+            if BunniTheme.shared.preset == .bunni { return pick(s,hex(light,la),hex(dark,da)) }
+            return s == .dark ? rehued(ThemeMath.hex3(dark),da,dark:true) : rehued(ThemeMath.hex3(light),la,dark:false)
+        }
+        static func frame(_ s:ColorScheme)->Color { tone(s,0xFF78AF,0.11,0xFF78AF,0.06) }
+        static func edge(_ s:ColorScheme)->Color { tone(s,0xE6508C,0.26,0xFF82B4,0.34) }
+        static func embed(_ s:ColorScheme)->Color { tone(s,0xFFFAFD,1,0x301F36,1) }
+        static func embedHover(_ s:ColorScheme)->Color { tone(s,0xFCEDF4,1,0x3A2741,1) }
+        static func header(_ s:ColorScheme)->Color { tone(s,0x8D5572,1,0xD9B3C7,1) }
+        static func text(_ s:ColorScheme)->Color { tone(s,0x6A3352,1,0xF0D7E3,1) }
+        static func button(_ s:ColorScheme)->Color { tone(s,0xB0628A,1,0x6E3F58,1) }
+        static func chip(_ s:ColorScheme)->Color { tone(s,0xFF78AF,0.18,0xFF78AF,0.18) }
+        static func chipText(_ s:ColorScheme)->Color { tone(s,0xB3245F,1,0xFFB3CF,1) }
     }
 }
 
@@ -105,7 +204,7 @@ struct BunniLockup: View {
                     if let badge {
                         Image(systemName:badge).font(.system(size:84*0.2,weight:.semibold))
                             .foregroundStyle(LauncherStyle.ink).frame(width:84*0.4,height:84*0.4)
-                            .background(LauncherStyle.accent,in:Circle())
+                            .background(LauncherStyle.fill,in:Circle())
                             .overlay { Circle().strokeBorder(.background,lineWidth:2) }
                             .offset(x:84*0.08,y:84*0.04)
                     }
@@ -118,14 +217,49 @@ struct BunniLockup: View {
             .accessibilityElement().accessibilityLabel(Brand.name).accessibilityAddTraits(.isHeader)
     }
 }
-/// The pink icon at a side, as the app icon's rounded square (the .icns has a margin round it).
+/// The app's logo inside the app, at a side: the icon's rewind mark on a neutral tile (owner, November 29: no longer
+/// pink, and not tinted by the theme): a pale tile with dark arrows in Light, a graphite one with light arrows in Dark.
+/// The Dock icon stays pink.
 struct BunniIcon: View {
     var side:CGFloat
-    private static let image=Bundle.main.url(forResource:"AppIcon",withExtension:"icns").flatMap(NSImage.init(contentsOf:))
-        ?? NSImage(named:NSImage.applicationIconName) ?? NSImage()
+    @Environment(\.colorScheme) private var scheme
     var body:some View {
-        Image(nsImage:Self.image).resizable().interpolation(.high).frame(width:side*1024/824,height:side*1024/824)
-            .frame(width:side,height:side).accessibilityHidden(true)
+        let shape=RoundedRectangle(cornerRadius:side*0.2237,style:.continuous),dark=scheme == .dark
+        Image(nsImage:dark ? BunniNeutralIcon.dark : BunniNeutralIcon.light).resizable().interpolation(.high)
+            .frame(width:side,height:side).clipShape(shape)
+            .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08),lineWidth:max(0.5,side/96)) }
+            .shadow(color:.black.opacity(dark ? 0.35 : 0.12),radius:side/26,y:side/52)
+            .accessibilityHidden(true)
+    }
+}
+/// The neutral tiles, made once from the pink icon (app/Resources/Bunni/AppIcon.png) by mapping its lightness: the
+/// tile's pink to a pale or a graphite grey, the arrows to near black or near white, the see-through arrows between.
+enum BunniNeutralIcon {
+    static let light=make(dark:false)
+    static let dark=make(dark:true)
+    private static func make(dark:Bool)->NSImage {
+        guard let url=Bundle.main.url(forResource:"AppIcon",withExtension:"png"),let source=NSImage(contentsOf:url),
+              let cg=source.cgImage(forProposedRect:nil,context:nil,hints:nil) else { return NSImage() }
+        // The picture has a one-pixel frame round it: cut a little in.
+        let inset=Int(Double(cg.width)*0.015),w=cg.width-2*inset,h=cg.height-2*inset
+        guard let cropped=cg.cropping(to:CGRect(x:inset,y:inset,width:w,height:h)) else { return NSImage() }
+        var pixels=[UInt8](repeating:0,count:w*h*4)
+        let space=CGColorSpace(name:CGColorSpace.sRGB)!
+        guard let context=CGContext(data:&pixels,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:space,
+                                    bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return NSImage() }
+        context.draw(cropped,in:CGRect(x:0,y:0,width:w,height:h))
+        // The tile's pink reads about 0.62, the front arrow about 0.09 (Rec. 601 luma).
+        let tile=0.62,arrow=0.09
+        let (t0,a0):(Double,Double)=dark ? (0.205,0.94) : (0.955,0.13)
+        for i in stride(from:0,to:pixels.count,by:4) {
+            let y=(0.299*Double(pixels[i])+0.587*Double(pixels[i+1])+0.114*Double(pixels[i+2]))/255
+            let u=max(-0.25,min(1.15,(y-arrow)/(tile-arrow)))
+            let v=max(0,min(1,a0+(t0-a0)*u))
+            let b=UInt8((v*255).rounded())
+            pixels[i]=b;pixels[i+1]=b;pixels[i+2]=b;pixels[i+3]=255
+        }
+        guard let out=context.makeImage() else { return NSImage() }
+        return NSImage(cgImage:out,size:NSSize(width:w,height:h))
     }
 }
 /// About's name line: the name with the sticker beside it.
@@ -148,40 +282,51 @@ struct BunniSticker: View {
     @State private var ears=BunniEars()
     @Environment(\.appearsActive) private var active
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     /// Only with its window key, the app in front and visible, and Reduce Motion off: otherwise not a frame is drawn.
     private var moving:Bool { active && !reduceMotion && Moving.shared.now }
     var body:some View {
         TimelineView(.animation(minimumInterval:nil,paused:!moving)) { timeline in
+            let tone=BunniSticker.colours(scheme)
             Canvas { context,size in
                 ears.advance(to:timeline.date,moving:moving)
                 context.scaleBy(x:size.width/150,y:size.height/120)
                 let shapes=ears.shapes()
                 let round=StrokeStyle(lineWidth:12,lineCap:.round,lineJoin:.round)
                 for shape in shapes { context.stroke(shape.outer,with:.color(.white),style:round) }
-                for shape in shapes { context.stroke(shape.outer,with:.color(Bunni.tag),style:StrokeStyle(lineWidth:5,lineCap:.round,lineJoin:.round)) }
+                for shape in shapes { context.stroke(shape.outer,with:.color(tone.tag),style:StrokeStyle(lineWidth:5,lineCap:.round,lineJoin:.round)) }
                 for shape in shapes {
-                    context.fill(shape.outer,with:.color(BunniSticker.earFill))
-                    context.fill(shape.inner,with:.color(BunniSticker.earInner))
+                    context.fill(shape.outer,with:.color(tone.earFill))
+                    context.fill(shape.inner,with:.color(tone.earInner))
                     var shade=context;shade.blendMode = .multiply
-                    shade.fill(shape.shade,with:.color(BunniSticker.earShade))
+                    shade.fill(shape.shade,with:.color(tone.earShade))
                 }
                 if word, let letters=BunniWord.path {
                     context.stroke(letters,with:.color(.white),style:round)
-                    context.stroke(letters,with:.color(Bunni.tag),style:StrokeStyle(lineWidth:5,lineCap:.round,lineJoin:.round))
+                    context.stroke(letters,with:.color(tone.tag),style:StrokeStyle(lineWidth:5,lineCap:.round,lineJoin:.round))
                     let box=letters.boundingRect
                     context.fill(letters,with:.linearGradient(Gradient(stops:[.init(color:.white,location:0),.init(color:.white,location:0.6),
-                                                                              .init(color:BunniSticker.letterShade,location:0.6),.init(color:BunniSticker.letterShade,location:1)]),
+                                                                              .init(color:tone.letterShade,location:0.6),.init(color:tone.letterShade,location:1)]),
                                                              startPoint:CGPoint(x:box.midX,y:box.minY),endPoint:CGPoint(x:box.midX,y:box.maxY)))
                 }
             }
         }.shadow(color:Color(red:60/255,green:16/255,blue:40/255).opacity(0.28),radius:1,x:0,y:2)
             .accessibilityHidden(true)
     }
-    static let earFill=Color(red:1,green:245/255,blue:249/255)
-    /// The accent 62% on white, the tag 30% on #FFD9E6 (multiplied), the accent 30% on white.
-    static let earInner=Color(red:1,green:154/255,blue:188/255)
-    static let earShade=Color(red:243/255,green:160/255,blue:193/255)
-    static let letterShade=Color(red:1,green:206/255,blue:223/255)
+    /// The ears' and letters' pastel: Bunni's own, else the same mixes of the theme's accent and tag on white.
+    struct Colours { var tag,earFill,earInner,earShade,letterShade:Color }
+    static func colours(_ scheme:ColorScheme)->Colours {
+        let theme=BunniTheme.shared
+        if theme.preset == .bunni {
+            // The accent 62% on white, the tag 30% on #FFD9E6 (multiplied), the accent 30% on white.
+            return Colours(tag:Bunni.tag,earFill:Color(red:1,green:245/255,blue:249/255),earInner:Color(red:1,green:154/255,blue:188/255),
+                           earShade:Color(red:243/255,green:160/255,blue:193/255),letterShade:Color(red:1,green:206/255,blue:223/255))
+        }
+        let p=theme.preset.flatMap { BunniTheme.apps[$0] }.map { scheme == .dark ? $0.dark : $0.light } ?? theme.palette(scheme)
+        let w=ThemeMath.white,a=p.accent,t=p.fill,m=ThemeMath.mix
+        return Colours(tag:Bunni.color(t),earFill:Bunni.color(m(w,a,0.06)),earInner:Bunni.color(m(w,a,0.62)),
+                       earShade:Bunni.color(m(m(w,a,0.22),t,0.3)),letterShade:Bunni.color(m(w,a,0.3)))
+    }
 }
 
 /// BUNNI in Fredoka Bold, 34 units, a unit apart, centred on x 76 at y 108, each letter turned and nudged as in the design.
@@ -441,7 +586,7 @@ struct BunniRepositoryLinks: View {
                 HStack(spacing:6) {
                     Text(verbatim:Brand.forkName)
                     Image(systemName:"arrow.up.right").font(.system(size:9,weight:.semibold)).accessibilityHidden(true)
-                }.foregroundStyle(.white).padding(.horizontal,14).frame(maxHeight:.infinity).background(Bunni.tag).contentShape(Rectangle())
+                }.foregroundStyle(Bunni.onTag).padding(.horizontal,14).frame(maxHeight:.infinity).background(Bunni.tag).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(L("{0} on GitHub",Brand.forkName)).help(L("Open {0}’s repository in your browser",Brand.forkName))
         }.font(LauncherStyle.font(14,.semibold)).frame(height:38)
             .background(LauncherStyle.surface(scheme)).clipShape(Capsule())

@@ -75,6 +75,7 @@ struct SettingsSheet:View {
                     .help(L("Move {0}, Battle.net and Overwatch to the Trash",Brand.name))
                 Spacer()
                 Button(L("Done")) { dismiss() }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).keyboardShortcut(.cancelAction)
+                    .bunniBreath(3)
             }
         }.font(LauncherStyle.font(14)).padding(.horizontal,32).padding(.vertical,28)
             .frame(width:LauncherStyle.sheetWidth,height:LauncherStyle.largeSheetHeight)
@@ -125,6 +126,8 @@ struct SettingsSheet:View {
     @ViewBuilder private var page:some View {
         switch model.settingsTab {
         case .general:
+            // Bunni: the theme colour, first (BunniThemeCard.swift).
+            BunniThemeCard()
             updates
             battleNet
             mouse
@@ -160,7 +163,7 @@ struct SettingsSheet:View {
                     }
                     Spacer(minLength:12)
                     if case .available=model.update {
-                        Button(L("Update…")) { model.sheet = .update }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(LauncherStyle.accent)
+                        Button(L("Update…")) { model.sheet = .update }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(LauncherStyle.fill)
                             .foregroundStyle(LauncherStyle.ink)
                     } else {
                         Button(L("Check Now")) { model.checkForUpdates(manual:true,present:false) }.buttonStyle(.bordered).buttonBorderShape(.capsule)
@@ -406,7 +409,7 @@ struct SettingsSheet:View {
             Text(title).font(LauncherStyle.font(13,selected ? .semibold : .medium)).monospacedDigit().lineLimit(1)
                 .padding(.horizontal,12).frame(height:30)
                 .foregroundStyle(selected ? LauncherStyle.ink : (dimmed ? .secondary : .primary))
-                .background(selected ? AnyShapeStyle(LauncherStyle.accent) : AnyShapeStyle(.primary.opacity(0.06)),in:Capsule())
+                .background(selected ? AnyShapeStyle(LauncherStyle.fill) : AnyShapeStyle(.primary.opacity(0.06)),in:Capsule())
                 .contentShape(Capsule())
         }.buttonStyle(.plain).disabled(model.busy).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -764,7 +767,7 @@ struct SettingSwitch<Accessory:View>:View {
             }
             Spacer(minLength:12)
             Toggle(title,isOn:$isOn).labelsHidden().toggleStyle(.switch).tint(LauncherStyle.accent).disabled(disabled)
-                .accessibilityHint(detail ?? "")
+                .accessibilityHint(detail ?? "").bunniBreath(0,when:isOn)
         }
     }
 }
@@ -860,7 +863,7 @@ struct HighPrecisionMouseSheet:View {
             ForEach(steps.indices,id:\.self) { index in
                 HStack(alignment:.firstTextBaseline,spacing:10) {
                     Text(verbatim:"\(index+1)").font(LauncherStyle.font(11,.bold)).monospacedDigit().foregroundStyle(LauncherStyle.ink)
-                        .frame(width:20,height:20).background(LauncherStyle.accent,in:Circle()).accessibilityHidden(true)
+                        .frame(width:20,height:20).background(LauncherStyle.fill,in:Circle()).accessibilityHidden(true)
                     Text(steps[index]).font(LauncherStyle.font(13)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }
             }
@@ -952,7 +955,7 @@ struct KoreanSupportSheet:View {
                 Spacer()
                 Button { confirm();dismiss() } label: { Text(L("Continue")).font(LauncherStyle.font(15,.semibold)).padding(.horizontal,8) }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
-                    .tint(LauncherStyle.accent).foregroundStyle(LauncherStyle.ink)
+                    .tint(LauncherStyle.fill).foregroundStyle(LauncherStyle.ink)
             }
         }.font(LauncherStyle.font(14))
             .tint(.primary).background { LauncherBackground() }
@@ -984,7 +987,7 @@ struct ChinaBattleNetSheet:View {
                 Spacer()
                 Button { confirm();dismiss() } label: { Text(L("Continue")).font(LauncherStyle.font(15,.semibold)).padding(.horizontal,8) }
                     .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
-                    .tint(LauncherStyle.accent).foregroundStyle(LauncherStyle.ink)
+                    .tint(LauncherStyle.fill).foregroundStyle(LauncherStyle.ink)
             }
         }.font(LauncherStyle.font(14))
             .tint(.primary).background { LauncherBackground() }
@@ -1321,6 +1324,7 @@ struct UpdateSheet:View {
             case .failed:
                 HStack(spacing:16) {
                     Button(L("Done")) { dismiss() }.buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).keyboardShortcut(.cancelAction)
+                    .bunniBreath(3)
                     Spacer()
                     LauncherPrimaryAction(title:L("Try Again")) { model.checkForUpdates(manual:true) }.keyboardShortcut(.defaultAction)
                 }

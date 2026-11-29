@@ -24,6 +24,8 @@ enum DiscordColors {
     static let buttonText=pair((255,255,255),(36,37,41))
     static let tile=pair((43,45,49),(242,243,245))
     static let stage=pair((30,31,34),(232,233,238))
+    /// Customize's dotted stage: dark always.
+    static let stageDark=Color.rgb(30,31,34)
     /// A chosen chip on a quiet strip: a white tint on dark, near-white on light.
     static let raised=Color(nsColor:NSColor(name:nil) { $0.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? NSColor(white:1,alpha:0.16) : NSColor(white:1,alpha:0.95) })
     /// What reads over the banner and the stage: a dark shadow on dark, a white halo on light.
@@ -48,9 +50,9 @@ enum DiscordColors {
     /// The ribbon's first colour.
     static let amber=Color.rgb(255,184,92)
     /// Words on a chosen tile.
-    static let chosen=pair((255,176,128),(180,66,14))
+    static var chosen:Color { Bunni.themed(dark:(255,176,128),light:(180,66,14)) ?? pair((255,176,128),(180,66,14)) }
     /// Small marks in the accent's light.
-    static let glow=pair((255,170,120),(214,92,32))
+    static var glow:Color { Bunni.themed(dark:(255,170,120),light:(214,92,32)) ?? pair((255,170,120),(214,92,32)) }
 }
 
 extension URLSession {
