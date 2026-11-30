@@ -24,21 +24,23 @@ name='Recall (Bunni)' suite=org.overwatch2mac.launcher.bunni.delta-e2e reference
 requirement='=identifier "org.overwatch2mac.launcher.bunni" and certificate leaf = H"26df528b7852fe567b835e08371499b7415d5dd9"'
 updater_files='app/Sources/Bunni/BunniDelta.swift app/Sources/Bunni/BunniUpdate.swift app/Sources/UpdateService.swift'
 scratch=$(mktemp -d)
-mounts=()
 cleanup() {
-    for point in ${mounts[@]+"${mounts[@]}"}; do hdiutil detach "$point" -force >/dev/null 2>&1 || true; done
+    # mount() runs in a command substitution, so it notes its mount points in a file, not in a variable.
+    if [ -f "$scratch/mounts" ]; then
+        while IFS= read -r point; do hdiutil detach "$point" -force >/dev/null 2>&1 || true; done < "$scratch/mounts"
+    fi
     for tree in "$scratch"/tree-*; do [ -d "$tree" ] && git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true; done
     defaults delete "$suite" >/dev/null 2>&1 || true
-    rm -rf "$scratch"
+    rm -rf "$scratch" 2>/dev/null || echo "Legacy update test: could not remove $scratch" >&2
 }
 trap cleanup EXIT
-fail() { echo "Legacy update test: $*" >&2; exit 1; }
+fail() { echo "::error::Legacy update test: $*" >&2; exit 1; }
 mount() {
     local point
     point=$(hdiutil attach -nobrowse -readonly -noautoopen -mountrandom "$scratch" -plist "$1" | plutil -extract system-entities xml1 -o - - \
         | grep -A1 '<key>mount-point</key>' | sed -n 's:.*<string>\(.*\)</string>.*:\1:p' | head -1)
     [ -n "$point" ] || fail "could not mount $1"
-    mounts+=("$point")
+    echo "$point" >> "$scratch/mounts"
     echo "$point"
 }
 same() {

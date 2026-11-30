@@ -586,8 +586,11 @@ jobs:
           key: bases-${{ github.run_id }}
       - name: Installed copies update to it, by patch and by image
         run: |
+          # Until bnuy has the script whose clean-up detaches its images, its failed clean-up buries the real message.
+          set -o pipefail
           bash scripts/fork_legacy_update.sh --image "$RUNNER_TEMP/signed/Recall-$VERSION.dmg" --version "$VERSION" \
-            --patches "$RUNNER_TEMP/patches" --bases "$RUNNER_TEMP/patches.bases"
+            --patches "$RUNNER_TEMP/patches" --bases "$RUNNER_TEMP/patches.bases" 2>&1 \
+            | grep -v -e ': Read-only file system$' -e ': Resource busy$' -e ': Directory not empty$'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: patches
