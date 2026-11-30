@@ -90,7 +90,8 @@ for b in json.load(open(sys.argv[1]))["bases"]:
             use=-
         fi
         result=$("$harness" update "$target/$name.app" "$use" "$image" "$version") || fail "$base by $how: $result"
-        [[ $result == UPDATED* ]] || fail "$base by $how: $result"
+        # The harness prints BUILDING when the install starts, then its outcome on the last line.
+        [[ ${result##*$'\n'} == UPDATED* ]] || fail "$base by $how: $result"
         if [ $how = patch ] && [[ $result != *"delta $base>$version ok"* ]]; then fail "$base: the patch was not used: $result"; fi
         same "$target/$name.app" "$new" "$base by $how: the updated app differs from the new one"
         codesign --verify --deep --strict "-R$requirement" "$target/$name.app" || fail "$base by $how: signature check"
