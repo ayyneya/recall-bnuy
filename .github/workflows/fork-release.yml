@@ -489,15 +489,11 @@ jobs:
           ln -s /Applications "$RUNNER_TEMP/stage/Applications"
           # Named as the app's own update check looks for it first (Brand.diskImage).
           hdiutil create -quiet -volname "Recall (Bunni)" -fs HFS+ -format UDZO -srcfolder "$RUNNER_TEMP/stage" "$RUNNER_TEMP/signed/Recall-$VERSION.dmg"
-      - name: Sign the image
-        run: |
-          keychain=$RUNNER_TEMP/fork.keychain-db
-          image=$RUNNER_TEMP/signed/Recall-$VERSION.dmg
-          identity=$(security find-identity -p codesigning "$keychain" | awk '/RecallDiscord/ {print $2; exit}')
-          codesign --force --timestamp=none --keychain "$keychain" --sign "$identity" -i org.overwatch2mac.launcher.bunni.image "$image"
-          codesign --verify -R='identifier "org.overwatch2mac.launcher.bunni.image" and certificate leaf = H"26df528b7852fe567b835e08371499b7415d5dd9"' "$image"
-          # After signing, because signing changes the file.
-          (cd "$RUNNER_TEMP/signed" && shasum -a 256 "Recall-$VERSION.dmg" > "Recall-$VERSION.dmg.sha256")
+      - name: Checksum the image
+        # The image itself is not signed: macOS refuses to open an image signed with a certificate Apple has not
+        # notarized ("Not Opened"), while an unsigned one opens as before and the app inside is checked on launch
+        # (Mac check M3, spec 5.1 fallback). Installed copies check the app inside against the leaf pin.
+        run: (cd "$RUNNER_TEMP/signed" && shasum -a 256 "Recall-$VERSION.dmg" > "Recall-$VERSION.dmg.sha256")
       - name: Delete the keychain
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/fork.keychain-db" 2>/dev/null || true
@@ -739,7 +735,7 @@ jobs:
         run: |
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
           { echo "### Practice run of $VERSION: everything passed, nothing was published"
-            echo "The signed image and patches stay with this run for one day (artifacts signed and patches)."
+            echo "The image and patches stay with this run for one day (artifacts signed and patches)."
             echo "A practice build never updates itself: no installed copy can be offered its version."; } >> "$GITHUB_STEP_SUMMARY"
       - name: Recall has not moved
         if: needs.plan.outputs.dry_run != 'true' && needs.plan.outputs.kind == 'recall'

@@ -4,7 +4,7 @@
     fork_verify.py --plan plan.json --build DIR --signed DIR --patches DIR --approved-sha SHA --output DIR
                    [--recall-notes FILE] [--releases-json FILE] [--skip-mount]
 
-1. The signed image holds the app that was built: same files (signatures aside), the version, and the signed
+1. The image holds the app that was built: same files (signatures aside), the version, and the signed
    update keys read back exactly as the plan asked; its signature passes the leaf pin.
 2. The kind contract (10.4): a fix or small that is not what its kind promises stops here, naming the kind that fits.
 3. The release page (4.3), built with scripts/fork_notes.py from the plan and, for a Recall follow-up, Recall's notes.

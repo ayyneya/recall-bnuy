@@ -106,7 +106,7 @@ dispatch() {
     say "Following https://github.com/$repo/actions/runs/$id"
     if gh run watch "$id" --repo "$repo" --exit-status > /dev/null; then
         if [ "$dry" = true ]; then
-            say "Practice run passed. The signed image and patches can be downloaded from the run page for one day."
+            say "Practice run passed. The image and patches can be downloaded from the run page for one day."
         else
             gh release list --repo "$repo" --limit 1
         fi

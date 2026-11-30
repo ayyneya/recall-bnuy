@@ -2,14 +2,13 @@
 # The checks only the owner's Mac can run (updates-v2 spec 15.4). Quit Bunni first: the single-instance lock is
 # shared. It never touches the installed app: everything happens on scratch copies in a temporary folder.
 #
-#   scripts/fork_mac_checks.sh 1a IMAGE.dmg      a CI-signed image from a practice run (the run's "signed" download)
+#   scripts/fork_mac_checks.sh 1a IMAGE.dmg      an image from a practice run (the run's "signed" download)
 #
 # Prints PASS, FAIL or BY HAND for each check and writes the whole output to ~/Desktop/bunni-mac-checks-<group>.txt
 # to attach to an issue. A failed check is a result, not an emergency: each line says what happens instead.
 set -uo pipefail
 group=${1:-} image=${2:-}
 requirement='identifier "org.overwatch2mac.launcher.bunni" and certificate leaf = H"26df528b7852fe567b835e08371499b7415d5dd9"'
-image_requirement='identifier "org.overwatch2mac.launcher.bunni.image" and certificate leaf = H"26df528b7852fe567b835e08371499b7415d5dd9"'
 report=$HOME/Desktop/bunni-mac-checks-$group.txt
 scratch=$(mktemp -d)
 point=$scratch/mount
@@ -24,9 +23,9 @@ group_1a() {
     [ -f "$image" ] || { echo "Give the image from a practice run: $0 1a ~/Downloads/Recall-<version>.dmg"; return 2; }
     echo "Bunni Mac checks, group 1a, $(date), macOS $(sw_vers -productVersion)"
     echo "Image: $image"
-    # M3: the signed image.
-    if codesign --verify "-R=$image_requirement" "$image" 2>"$scratch/m3"; then pass "M3 the image is signed with the release certificate"
-    else fail "M3 the image signature: $(cat "$scratch/m3"). If this stays: publish unsigned images (spec 5.1 fallback)."; fi
+    # M3: the image is not signed, since macOS refuses to open one signed with a certificate it does not know.
+    if codesign --verify "$image" >/dev/null 2>&1; then fail "M3 the image is signed, so a double-click shows \"Not Opened\""
+    else pass "M3 the image is not signed, so it opens by double-click"; fi
     mkdir "$point"
     if hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$point" "$image" >/dev/null 2>"$scratch/mount.log"; then
         pass "M3 the image mounts"
