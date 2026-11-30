@@ -114,7 +114,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
-          npm install -g @anthropic-ai/claude-code
+          npm install -g @anthropic-ai/claude-code@2.1.332
           claude -p "$(cat "$RUNNER_TEMP/instructions.md")" \
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(/usr/local/bin/fork-check),Bash(git status),Bash(git diff),Bash(git rm:*)" \
             --disallowedTools "Edit(.git/**),Edit(.github/**),Edit(scripts/fork_*),WebFetch,WebSearch"
@@ -204,6 +204,8 @@ jobs:
           for item in ow2-setup ow2-pipeline libpipeline_prepare.dylib pipeline-prepare pipeline-warm "Rosetta Check.app"; do "${sign[@]}" "$app/Contents/Helpers/$item"; done
           "${sign[@]}" --entitlements "$out/app.entitlements" "$app"
           codesign --verify --deep --strict "$app"
+          # Installed copies only accept this exact certificate: a release signed with any other would strand everyone.
+          codesign --verify --deep --strict -R='identifier "org.overwatch2mac.launcher.bunni" and certificate leaf = H"26df528b7852fe567b835e08371499b7415d5dd9"' "$app"
           security delete-keychain "$keychain"
           mkdir "$RUNNER_TEMP/stage"
           ditto "$app" "$RUNNER_TEMP/stage/Recall (Bunni).app"
@@ -218,7 +220,7 @@ jobs:
         timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/fork_delta.py release --image "$RUNNER_TEMP/out/Recall-$VERSION.dmg" --version "$VERSION" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/out/delta"
+        run: python3 -I scripts/fork_delta.py release --image "$RUNNER_TEMP/out/Recall-$VERSION.dmg" --version "$VERSION" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/out/delta"
       - name: Publish
         if: env.PUBLISH == 'true'
         env:
@@ -234,7 +236,7 @@ jobs:
           if [ -n "$NOTES" ]; then echo "- $NOTES"; elif [ "${last%%-*}" = "$TAG" ]; then echo "- Small fixes"; else echo "- Updated to Recall ${TAG#v}"; fi > "$RUNNER_TEMP/changes.md"
           # The app shows the bullets under the first "What's new". Recall's notes stay whole except its own download's
           # checksum, and names lose their @ so this release doesn't mention those people.
-          python3 - <<'NOTES'
+          python3 -I - <<'NOTES'
           import os,re
           temp=os.environ["RUNNER_TEMP"];version=os.environ["TAG"][1:]
           bare=lambda text:re.sub(r"(?<![\w`/.-])@(?=[A-Za-z0-9])","",text)
