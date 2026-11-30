@@ -38,6 +38,11 @@ class Choose(unittest.TestCase):
         self.assertEqual([c[0] for c in chosen], ['1.6.7-bunni.6', '1.6.7-bunni.5', '1.6.7-bunni.4'])
         self.assertEqual({s[0] for s in skipped}, {'1.6.7-bunni', '1.6.7-bunni.2', '1.6.7-bunni.3'})
 
+    def test_practice_build_has_the_bases_of_its_release(self):
+        self.assertEqual(fpa.choose(RELEASES, fpa.ledgers(TAGS), '1.6.7-bunni.7-dry.18', ENGINE),
+                         fpa.choose(RELEASES, fpa.ledgers(TAGS), '1.6.7-bunni.7', ENGINE))
+        self.assertTrue(fpa.choose(RELEASES, fpa.ledgers(TAGS), '1.6.7-bunni.7-dry.18', ENGINE)[0])
+
     def test_limits_and_always_included_bases(self):
         versions = [f'1.6.7-bunni.{n}' for n in range(7, 16)]
         releases = [release(v) for v in reversed(versions)] + RELEASES

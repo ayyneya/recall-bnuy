@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -76,6 +77,9 @@ def ledgers(tags):
 
 def choose(releases, kinds, version, engine, leaf=LEAF):
     """(chosen [(version, release)], skipped [(version, reason)]), newest first."""
+    # A practice build (V-dry.N) never compares newer than anything, as installed copies see it; its bases are those
+    # of the release it practises.
+    version = re.sub(r'-dry\.\d+$', '', version)
     found = []
     for release in releases:
         if release.get('draft') or not (release.get('tag_name') or '').startswith('v'):

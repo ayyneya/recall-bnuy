@@ -98,4 +98,6 @@ for b in json.load(open(sys.argv[1]))["bases"]:
         count=$((count + 1))
     done
 done
+# The plan always keeps at least one older release as a base, so testing none means something upstream went wrong.
+[ "$count" -gt 0 ] || fail "no installed version was tested (patches.json lists no bases)"
 echo "Legacy update test: $count update(s), all equal to $version"
