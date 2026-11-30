@@ -27,6 +27,10 @@ swiftc "${flags[@]}" app/Sources/Localization.swift app/Sources/Brand.swift app/
 swiftc "${flags[@]}" app/Sources/Localization.swift app/Sources/Brand.swift app/Sources/SetupService.swift app/Sources/UpdateService.swift app/Sources/Bunni/BunniDelta.swift app/Sources/Bunni/BunniUpdate.swift tests/BunniDeltaTests.swift -o "$scratch/delta"
 "$scratch/delta"
 BUNNI_DELTA_HARNESS="$scratch/delta" python3 tests/test_fork_delta.py
+# The release pipeline's own scripts (updates-v2 spec 15.1); they also run on Linux in fork-check.yml.
+for test in test_fork_notes test_fork_doctor test_fork_plan test_fork_release test_fork_patches test_fork_guard \
+    test_fork_verify test_fork_releases test_fork_ship test_fork_certificate; do python3 -I "tests/$test.py"; done
+python3 -I tests/update_trust_pins.py
 python3 tests/test_discord.py
 python3 tests/test_localization.py
 python3 tests/run_advanced_settings.py

@@ -604,11 +604,11 @@ class Release(unittest.TestCase):
             made = fd.release(image, '1.6.8-bunni', 'o/r', out, bases=3, seams=Seams)
             # Newest first; .4 has no flag and .3's image fails its digest, so the walk goes on to .2 and the first.
             self.assertEqual(downloads, ['1.6.7-bunni.5', '1.6.7-bunni.4', '1.6.7-bunni.3', '1.6.7-bunni.2', '1.6.7-bunni'])
-            self.assertEqual(sorted(p.name for p in out.iterdir()),
+            self.assertEqual(sorted(p.name for p in out.glob('*.delta1')),
                              ['Recall-1.6.8-bunni.from-1.6.7-bunni.2.delta1', 'Recall-1.6.8-bunni.from-1.6.7-bunni.5.delta1'])
             self.assertEqual(len(made), 2)
             self.assertFalse((folder/'out/delta.tmp').exists())
-            for patch in out.iterdir():
+            for patch in out.glob('*.delta1'):
                 header = fd.show(patch)
                 self.assertEqual(header['to'], '1.6.8-bunni')
                 with tempfile.TemporaryDirectory() as built:
@@ -617,7 +617,26 @@ class Release(unittest.TestCase):
             # The size rule: nothing is published over the ratio, and the run is still orderly.
             downloads.clear()
             self.assertEqual(fd.release(image, '1.6.8-bunni', 'o/r', out, bases=1, max_ratio=0.00001, seams=Seams), [])
-            self.assertEqual(list(out.iterdir()), [])
+            self.assertEqual([p.name for p in out.iterdir()], ['patches.json'])
+            # Bases given as local images (updates-v2 spec 9.1): no GitHub lookup, and patches.json says what happened.
+            downloads.clear()
+            local = []
+            for v in ('1.6.7-bunni.5', '1.6.7-bunni.4'):
+                disk = folder/f'Recall-{v}.dmg'
+                disk.write_bytes(b'image')
+                images[str(disk)] = apps[v].parent
+                local.append(disk)
+            Seams.facts = staticmethod(lambda app: {'engine_sha256': 'e' * 64, 'minimum_macos': '26.5',
+                                                    'entitlements_sha256': 'p' * 64})
+            made = fd.release(image, '1.6.8-bunni', None, out, seams=Seams, base_images=local)
+            self.assertEqual(downloads, [])
+            self.assertEqual([p.name for p in made], ['Recall-1.6.8-bunni.from-1.6.7-bunni.5.delta1'])
+            record = json.loads((out/'patches.json').read_text())
+            self.assertEqual([(p['from'], p['bytes']) for p in record['patches']],
+                             [('1.6.7-bunni.5', (out/made[0].name).stat().st_size)])
+            self.assertEqual({b['version']: b['engine_sha256'] for b in record['bases']},
+                             {'1.6.7-bunni.5': 'e' * 64, '1.6.7-bunni.4': 'e' * 64})
+            self.assertIn('not patch-capable', record['skipped'][0]['reason'])
             # A base that fails the signature requirement gets no patch.
             Seams.signed = staticmethod(lambda app, requirement: False)
             self.assertEqual(fd.release(image, '1.6.8-bunni', 'o/r', out, bases=3, seams=Seams), [])

@@ -1,0 +1,179 @@
+[
+ {
+  "tag_name": "v1.6.7-bunni.6",
+  "name": "Recall (Bunni) 1.6.7.6",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-11-29T20:42:47Z",
+  "created_at": "2026-11-29T20:11:36Z",
+  "html_url": "https://github.com/ayyneya/recall-bnuy/releases/tag/v1.6.7-bunni.6",
+  "body": "Bunni: Recall 1.6.7 with bunni's changes, including the full Discord card. Unsigned: the first time, open it from System Settings › Privacy & Security › Open Anyway.\n\n## What's new\n\n- Discord card update\n- Fixed wrong numbers on the card\n- Finds your profile even if others share your name\n- Fixed light mode text in Discord settings\n- New card lines: Comfort pick, Cursed on, Tonight’s pick, This week’s hero, hero duo and more\n- Season countdown, and “New season” before you place\n- New fun words for Line 1, like Heal bot and Hardstuck\n- Best damage now counts damage to heroes only\n- Profile lookups wait 10 minutes at most\n- Clearer words in Customize\n\n## From Recall 1.6.7\n\n<details>\n<summary>Recall's release notes</summary>\n\n<!-- minimum-macos: 26.5 -->\nHey everyone!\n\nThis is a small update focused on updating the first-time Battle.net/Overwatch install experience. Here's what's new in 1.6.7:\n\n## What's new\n\n- **Installing games.** Fixed Battle.net freezing when you click Install on a game.\n\n<details>\n<summary>简体中文</summary>\n\n## 更新内容\n\n- **安装游戏。** 修复了在战网中点击游戏的“安装”后战网卡住不动的问题。\n\n</details>\n\n<details>\n<summary>한국어</summary>\n\n## 새로운 기능\n\n- **게임 설치.** Battle.net에서 게임의 ‘설치’를 클릭하면 Battle.net이 멈추던 문제를 수정했습니다.\n\n</details>\n\n## Thanks\n\n- telteltey317, theregos and HoseA51 for reporting the Install freeze with their logs (#80, #81)\n- Everyone in the [Recall Discord](https://discord.gg/pexasKezCn)!\n\nThank you all again for helping to support this project, and if you haven't already, you should come join our community in [Discord](https://discord.gg/pexasKezCn)! There will be a lot more to come soon so stay tuned :)\n\n- Josh\n\n---\n\n[Join the Recall Discord](https://discord.gg/pexasKezCn) · [Installation guide](https://github.com/AsherJN/recall/blob/main/docs/INSTALLATION.md) · [Help and privacy](https://github.com/AsherJN/recall/blob/main/docs/SUPPORT.md) · [简体中文说明](https://github.com/AsherJN/recall/blob/main/README.zh-CN.md) · [한국어 안내](https://github.com/AsherJN/recall/blob/main/README.ko.md) · [Share how it runs on your Mac](https://github.com/AsherJN/recall/issues/new?template=performance_report.yml)\n\n</details>\n\n",
+  "assets": [
+   {
+    "name": "Recall-1.6.7-bunni.6.dmg",
+    "size": 251247026,
+    "digest": "sha256:a7026b707b349b3231a5fff16fb9a003eb37965cf33337917f60dd2ce3863450",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.6/Recall-1.6.7-bunni.6.dmg"
+   },
+   {
+    "name": "Recall-1.6.7-bunni.6.dmg.sha256",
+    "size": 91,
+    "digest": "sha256:daf08e19923e1ecef971ffa304d5c506c12a9c422b8c164fdc793b1151bc5d80",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.6/Recall-1.6.7-bunni.6.dmg.sha256"
+   },
+   {
+    "name": "Recall-1.6.7-bunni.6.from-1.6.7-bunni.4.delta1",
+    "size": 922724,
+    "digest": "sha256:13868dc98735200a5f2054224a71be17babb6ce65754dd6e4b96d1a197155e09",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.6/Recall-1.6.7-bunni.6.from-1.6.7-bunni.4.delta1"
+   },
+   {
+    "name": "Recall-1.6.7-bunni.6.from-1.6.7-bunni.5.delta1",
+    "size": 782972,
+    "digest": "sha256:cf12d9677a9bae64a120c5d6c6f564fa83ef2ff4787fb36300091a9db353a5aa",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.6/Recall-1.6.7-bunni.6.from-1.6.7-bunni.5.delta1"
+   }
+  ]
+ },
+ {
+  "tag_name": "v1.6.7-bunni.5",
+  "name": "Recall (Bunni) 1.6.7.5",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-11-29T11:42:36Z",
+  "created_at": "2026-11-29T03:01:28Z",
+  "html_url": "https://github.com/ayyneya/recall-bnuy/releases/tag/v1.6.7-bunni.5",
+  "body": "Bunni: Recall 1.6.7 with bunni's changes, including the full Discord card. Unsigned: the first time, open it from System Settings › Privacy & Security › Open Anyway.\n\n## What's new\n\n- Improved themes/appearance customization\n\n## From Recall 1.6.7\n\n<details>\n<summary>Recall's release notes</summary>\n\n<!-- minimum-macos: 26.5 -->\nHey everyone!\n\nThis is a small update focused on updating the first-time Battle.net/Overwatch install experience. Here's what's new in 1.6.7:\n\n## What's new\n\n- **Installing games.** Fixed Battle.net freezing when you click Install on a game.\n\n<details>\n<summary>简体中文</summary>\n\n## 更新内容\n\n- **安装游戏。** 修复了在战网中点击游戏的“安装”后战网卡住不动的问题。\n\n</details>\n\n<details>\n<summary>한국어</summary>\n\n## 새로운 기능\n\n- **게임 설치.** Battle.net에서 게임의 ‘설치’를 클릭하면 Battle.net이 멈추던 문제를 수정했습니다.\n\n</details>\n\n## Thanks\n\n- telteltey317, theregos and HoseA51 for reporting the Install freeze with their logs (#80, #81)\n- Everyone in the [Recall Discord](https://discord.gg/pexasKezCn)!\n\nThank you all again for helping to support this project, and if you haven't already, you should come join our community in [Discord](https://discord.gg/pexasKezCn)! There will be a lot more to come soon so stay tuned :)\n\n- Josh\n\n---\n\n[Join the Recall Discord](https://discord.gg/pexasKezCn) · [Installation guide](https://github.com/AsherJN/recall/blob/main/docs/INSTALLATION.md) · [Help and privacy](https://github.com/AsherJN/recall/blob/main/docs/SUPPORT.md) · [简体中文说明](https://github.com/AsherJN/recall/blob/main/README.zh-CN.md) · [한국어 안내](https://github.com/AsherJN/recall/blob/main/README.ko.md) · [Share how it runs on your Mac](https://github.com/AsherJN/recall/issues/new?template=performance_report.yml)\n\n</details>\n",
+  "assets": [
+   {
+    "name": "Recall-1.6.7-bunni.5.dmg",
+    "size": 251229750,
+    "digest": "sha256:5fd34a0dac47361468252145f11adff34694fc2f6b84406f1996d070ebb7d2c9",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.5/Recall-1.6.7-bunni.5.dmg"
+   },
+   {
+    "name": "Recall-1.6.7-bunni.5.dmg.sha256",
+    "size": 91,
+    "digest": "sha256:898bfaa4a8a4f93689c08bb16e7600cef8fe50d212121714fada130f80c57591",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.5/Recall-1.6.7-bunni.5.dmg.sha256"
+   },
+   {
+    "name": "Recall-1.6.7-bunni.5.from-1.6.7-bunni.4.delta1",
+    "size": 732568,
+    "digest": "sha256:f0137c0d33a6f26888fd3ca761af29b3474a39b57ec27b0a14b9be07e75fbdd6",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.5/Recall-1.6.7-bunni.5.from-1.6.7-bunni.4.delta1"
+   }
+  ]
+ },
+ {
+  "tag_name": "v1.6.7-bunni.4",
+  "name": "Recall (Bunni) 1.6.7.4",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-11-29T03:34:51Z",
+  "created_at": "2026-11-29T03:00:00Z",
+  "html_url": "https://github.com/ayyneya/recall-bnuy/releases/tag/v1.6.7-bunni.4",
+  "body": "Bunni: Recall 1.6.7 with bunni's changes, including the full Discord card. Unsigned: the first time, open it from System Settings › Privacy & Security › Open Anyway.\n\n## What's new\n\n- Patch updates\n\n## From Recall 1.6.7\n\n<details>\n<summary>Recall's release notes</summary>\n\n<!-- minimum-macos: 26.5 -->\nHey everyone!\n\nThis is a small update focused on updating the first-time Battle.net/Overwatch install experience. Here's what's new in 1.6.7:\n\n## What's new\n\n- **Installing games.** Fixed Battle.net freezing when you click Install on a game.\n\n<details>\n<summary>简体中文</summary>\n\n## 更新内容\n\n- **安装游戏。** 修复了在战网中点击游戏的“安装”后战网卡住不动的问题。\n\n</details>\n\n<details>\n<summary>한국어</summary>\n\n## 새로운 기능\n\n- **게임 설치.** Battle.net에서 게임의 ‘설치’를 클릭하면 Battle.net이 멈추던 문제를 수정했습니다.\n\n</details>\n\n## Thanks\n\n- telteltey317, theregos and HoseA51 for reporting the Install freeze with their logs (#80, #81)\n- Everyone in the [Recall Discord](https://discord.gg/pexasKezCn)!\n\nThank you all again for helping to support this project, and if you haven't already, you should come join our community in [Discord](https://discord.gg/pexasKezCn)! There will be a lot more to come soon so stay tuned :)\n\n- Josh\n\n---\n\n[Join the Recall Discord](https://discord.gg/pexasKezCn) · [Installation guide](https://github.com/AsherJN/recall/blob/main/docs/INSTALLATION.md) · [Help and privacy](https://github.com/AsherJN/recall/blob/main/docs/SUPPORT.md) · [简体中文说明](https://github.com/AsherJN/recall/blob/main/README.zh-CN.md) · [한국어 안내](https://github.com/AsherJN/recall/blob/main/README.ko.md) · [Share how it runs on your Mac](https://github.com/AsherJN/recall/issues/new?template=performance_report.yml)\n\n</details>\n",
+  "assets": [
+   {
+    "name": "Recall-1.6.7-bunni.4.dmg",
+    "size": 251201148,
+    "digest": "sha256:1022667b1d494e22393fd52f4b88bdc4c21dfa73b362a6fcccdfde778c4f546f",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.4/Recall-1.6.7-bunni.4.dmg"
+   },
+   {
+    "name": "Recall-1.6.7-bunni.4.dmg.sha256",
+    "size": 91,
+    "digest": "sha256:cda9dc4d44709c1a26f3a45d85e83219f86817f46438a9b1602fa07c88d8875f",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.4/Recall-1.6.7-bunni.4.dmg.sha256"
+   }
+  ]
+ },
+ {
+  "tag_name": "v1.6.7-bunni.3",
+  "name": "Recall (Bunni) 1.6.7.3",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-11-29T00:47:18Z",
+  "created_at": "2026-11-29T00:10:32Z",
+  "html_url": "https://github.com/ayyneya/recall-bnuy/releases/tag/v1.6.7-bunni.3",
+  "body": "Bunni: Recall 1.6.7 with bunni's changes, including the full Discord card. Unsigned: the first time, open it from System Settings › Privacy & Security › Open Anyway.\n\n## What's new\n\n- Added themes/appearance customization\n\n## From Recall 1.6.7\n\n<details>\n<summary>Recall's release notes</summary>\n\n<!-- minimum-macos: 26.5 -->\nHey everyone!\n\nThis is a small update focused on updating the first-time Battle.net/Overwatch install experience. Here's what's new in 1.6.7:\n\n## What's new\n\n- **Installing games.** Fixed Battle.net freezing when you click Install on a game.\n\n<details>\n<summary>简体中文</summary>\n\n## 更新内容\n\n- **安装游戏。** 修复了在战网中点击游戏的“安装”后战网卡住不动的问题。\n\n</details>\n\n<details>\n<summary>한국어</summary>\n\n## 새로운 기능\n\n- **게임 설치.** Battle.net에서 게임의 ‘설치’를 클릭하면 Battle.net이 멈추던 문제를 수정했습니다.\n\n</details>\n\n## Thanks\n\n- telteltey317, theregos and HoseA51 for reporting the Install freeze with their logs (#80, #81)\n- Everyone in the [Recall Discord](https://discord.gg/pexasKezCn)!\n\nThank you all again for helping to support this project, and if you haven't already, you should come join our community in [Discord](https://discord.gg/pexasKezCn)! There will be a lot more to come soon so stay tuned :)\n\n- Josh\n\n---\n\n[Join the Recall Discord](https://discord.gg/pexasKezCn) · [Installation guide](https://github.com/AsherJN/recall/blob/main/docs/INSTALLATION.md) · [Help and privacy](https://github.com/AsherJN/recall/blob/main/docs/SUPPORT.md) · [简体中文说明](https://github.com/AsherJN/recall/blob/main/README.zh-CN.md) · [한국어 안내](https://github.com/AsherJN/recall/blob/main/README.ko.md) · [Share how it runs on your Mac](https://github.com/AsherJN/recall/issues/new?template=performance_report.yml)\n\n</details>\n",
+  "assets": [
+   {
+    "name": "Recall-1.6.7-bunni.3.dmg",
+    "size": 251064227,
+    "digest": "sha256:a687caa92b7d66a100532be4d19f5deec285df894074c927f6ea483fddab24c3",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.3/Recall-1.6.7-bunni.3.dmg"
+   },
+   {
+    "name": "Recall-1.6.7-bunni.3.dmg.sha256",
+    "size": 91,
+    "digest": "sha256:acc069ad5993c8c81438beef50c98eb073f71e6fafc7960ed4bf8da09f30d65a",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.3/Recall-1.6.7-bunni.3.dmg.sha256"
+   }
+  ]
+ },
+ {
+  "tag_name": "v1.6.7-bunni.2",
+  "name": "Recall (Bunni) 1.6.7.2",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-11-28T18:33:20Z",
+  "created_at": "2026-11-28T17:07:01Z",
+  "html_url": "https://github.com/ayyneya/recall-bnuy/releases/tag/v1.6.7-bunni.2",
+  "body": "Bunni: Recall 1.6.7 with bunni's changes, including the full Discord card. Unsigned: the first time, open it from System Settings › Privacy & Security › Open Anyway.\n\n## What's new\n\n- Small fixes\n\n## From Recall 1.6.7\n\n<details>\n<summary>Recall's release notes</summary>\n\n<!-- minimum-macos: 26.5 -->\nHey everyone!\n\nThis is a small update focused on updating the first-time Battle.net/Overwatch install experience. Here's what's new in 1.6.7:\n\n## What's new\n\n- **Installing games.** Fixed Battle.net freezing when you click Install on a game.\n\n<details>\n<summary>简体中文</summary>\n\n## 更新内容\n\n- **安装游戏。** 修复了在战网中点击游戏的“安装”后战网卡住不动的问题。\n\n</details>\n\n<details>\n<summary>한국어</summary>\n\n## 새로운 기능\n\n- **게임 설치.** Battle.net에서 게임의 ‘설치’를 클릭하면 Battle.net이 멈추던 문제를 수정했습니다.\n\n</details>\n\n## Thanks\n\n- telteltey317, theregos and HoseA51 for reporting the Install freeze with their logs (#80, #81)\n- Everyone in the [Recall Discord](https://discord.gg/pexasKezCn)!\n\nThank you all again for helping to support this project, and if you haven't already, you should come join our community in [Discord](https://discord.gg/pexasKezCn)! There will be a lot more to come soon so stay tuned :)\n\n- Josh\n\n---\n\n[Join the Recall Discord](https://discord.gg/pexasKezCn) · [Installation guide](https://github.com/AsherJN/recall/blob/main/docs/INSTALLATION.md) · [Help and privacy](https://github.com/AsherJN/recall/blob/main/docs/SUPPORT.md) · [简体中文说明](https://github.com/AsherJN/recall/blob/main/README.zh-CN.md) · [한국어 안내](https://github.com/AsherJN/recall/blob/main/README.ko.md) · [Share how it runs on your Mac](https://github.com/AsherJN/recall/issues/new?template=performance_report.yml)\n\n</details>\n",
+  "assets": [
+   {
+    "name": "Recall-1.6.7-bunni.2.dmg",
+    "size": 250186170,
+    "digest": "sha256:aea1db832682a03ca0a357e7d628518c50ba93513d94f8f76f30fb7a402628c7",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.2/Recall-1.6.7-bunni.2.dmg"
+   },
+   {
+    "name": "Recall-1.6.7-bunni.2.dmg.sha256",
+    "size": 91,
+    "digest": "sha256:07c75c2c8feccf8d2c2f10f115d57ac6ae85a93300572dbb8bee3e12101e109a",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni.2/Recall-1.6.7-bunni.2.dmg.sha256"
+   }
+  ]
+ },
+ {
+  "tag_name": "v1.6.7-bunni",
+  "name": "Bunni 1.6.7-bunni",
+  "draft": false,
+  "prerelease": false,
+  "published_at": "2026-11-28T14:29:06Z",
+  "created_at": "2026-11-28T14:29:06Z",
+  "html_url": "https://github.com/ayyneya/recall-bnuy/releases/tag/v1.6.7-bunni",
+  "body": "Recall 1.6.7 with my changes, including the full Discord card. \r\nUnsigned: the first time, open it from System Settings › Privacy & Security › Open Anyway.\r\n\r\n## What's new\r\n\r\n- Updated to Recall 1.6.7\r\n- Made it so it lives as a separate app in permissions for mouse experimental mode etc\r\n- Full discord Customization\r\n- Visual differentiation between this and recall, all animations freeze when not in focus\r\n\r\nLet me know on discord if there's any issues -> uwubunnies\r\n\r\n## From Recall 1.6.7\r\n\r\n<details>\r\n<summary>Recall's release notes</summary>\r\n\r\n<!-- minimum-macos: 26.5 -->\r\nHey everyone!\r\n\r\nThis is a small update focused on updating the first-time Battle.net/Overwatch install experience. Here's what's new in 1.6.7:\r\n\r\n## What's new\r\n\r\n- **Installing games.** Fixed Battle.net freezing when you click Install on a game.\r\n\r\n<details>\r\n<summary>简体中文</summary>\r\n\r\n## 更新内容\r\n\r\n- **安装游戏。** 修复了在战网中点击游戏的“安装”后战网卡住不动的问题。\r\n\r\n</details>\r\n\r\n<details>\r\n<summary>한국어</summary>\r\n\r\n## 새로운 기능\r\n\r\n- **게임 설치.** Battle.net에서 게임의 ‘설치’를 클릭하면 Battle.net이 멈추던 문제를 수정했습니다.\r\n\r\n</details>\r\n\r\n## Thanks\r\n\r\n- telteltey317, theregos and HoseA51 for reporting the Install freeze with their logs (#80, #81)\r\n- Everyone in the [Recall Discord](https://discord.gg/pexasKezCn)!\r\n\r\nThank you all again for helping to support this project, and if you haven't already, you should come join our community in [Discord](https://discord.gg/pexasKezCn)! There will be a lot more to come soon so stay tuned :)\r\n\r\n- Josh\r\n\r\n---\r\n\r\n[Join the Recall Discord](https://discord.gg/pexasKezCn) · [Installation guide](https://github.com/AsherJN/recall/blob/main/docs/INSTALLATION.md) · [Help and privacy](https://github.com/AsherJN/recall/blob/main/docs/SUPPORT.md) · [简体中文说明](https://github.com/AsherJN/recall/blob/main/README.zh-CN.md) · [한국어 안내](https://github.com/AsherJN/recall/blob/main/README.ko.md) · [Share how it runs on your Mac](https://github.com/AsherJN/recall/issues/new?template=performance_report.yml)\r\n\r\n</details>\r\n",
+  "assets": [
+   {
+    "name": "Bunni-1.6.7-bunni.dmg",
+    "size": 250175200,
+    "digest": "sha256:2f8bfdcb236f71270111f49e2d64811f729304d3638f58cdf45f20a8d05f5e4b",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni/Bunni-1.6.7-bunni.dmg"
+   },
+   {
+    "name": "Bunni-1.6.7-bunni.dmg.sha256",
+    "size": 88,
+    "digest": "sha256:abf2e432b4c45896094ea99d17c9388171e6b9f2b8eaca8716b3e7bec21d2320",
+    "state": "uploaded",
+    "browser_download_url": "https://github.com/ayyneya/recall-bnuy/releases/download/v1.6.7-bunni/Bunni-1.6.7-bunni.dmg.sha256"
+   }
+  ]
+ }
+]

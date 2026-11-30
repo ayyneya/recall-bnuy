@@ -2,6 +2,11 @@
   <img src="app/Resources/Banner.png" width="640" alt="Recall">
 </h1>
 
+> [!NOTE]
+> **This is Bunni**, neya's fork of Recall with its own look and more Discord options. Get Bunni from
+> [its releases](https://github.com/ayyneya/recall-bnuy/releases/latest); the download button below is official
+> Recall. Bunni is not signed by Apple and updates from this repository: see [what Bunni is](docs/BUNNI.md).
+
 <p align="center"><sub>English · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ko.md">한국어</a></sub></p>
 
 <h3 align="center">Play Overwatch on your Mac.</h3>

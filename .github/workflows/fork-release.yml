@@ -1,192 +1,461 @@
 name: Release Bunni
-# Follows every Recall release: merge it into bnuy, let Claude fix what the merge breaks, then publish.
+# Every Bunni release, by hand (fix, small, big) or following a Recall release (recall, hourly or by hand).
+# docs/RELEASING.md says how to use it; updates-v2 spec section 10 says why each job is shaped as it is.
+# The jobs that hold the certificate run no repository code; the jobs that run repository code hold no secret and
+# cannot publish; nothing built from a merge is released unless the guard approved the exact commit.
 on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish (off is a dry run)
-        type: boolean
-        default: false
-      force:
-        description: Release even with no new Recall version (the next number, like 1.6.7-bunni.2)
-        type: boolean
-        default: false
-      notes:
-        description: One line for What's new (empty = automatic)
+      kind:
+        description: Kind
+        type: choice
+        options: [fix, small, big, recall]
+        default: small
+      note:
+        description: Note (the line players read; 8 to 120 characters)
         type: string
         default: ''
+      note_ko:
+        description: Korean note
+        type: string
+        default: ''
+      note_zh:
+        description: Chinese note
+        type: string
+        default: ''
+      heading:
+        description: Heading next to the date in the update history (optional, 40 characters)
+        type: string
+        default: ''
+      urgent:
+        description: Urgent
+        type: boolean
+        default: false
+      announce:
+        description: 'Tell people anyway (fix only: What''s New opens once after it)'
+        type: boolean
+        default: false
+      prepare:
+        description: 'Prepare only: players see nothing until promoted'
+        type: boolean
+        default: false
+      at:
+        description: Go live at (UTC, like 2026-12-05T17:00:00Z; implies prepare)
+        type: string
+        default: ''
+      dry_run:
+        description: 'Practice run: publishes nothing'
+        type: boolean
+        default: false
+# An hourly no-op never queues behind, or cancels, a release started by hand.
 concurrency:
-  group: fork-release
-permissions:
-  contents: write
-  issues: write
+  group: fork-release-${{ github.event_name }}
+  cancel-in-progress: false
+permissions: {}
 env:
   UPSTREAM: AsherJN/recall
+  # Recall's Apple team, read once from Recall's image (codesign -dvv prints TeamIdentifier=). Empty: a Recall
+  # follow-up fails before anything is built (scripts/fork_release.py).
+  UPSTREAM_TEAM: ''
 jobs:
-  check:
+  plan:
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.look.outputs.tag }}
-      run: ${{ steps.look.outputs.run }}
-      fix: ${{ steps.look.outputs.fix }}
-    steps:
-      - id: look
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FORCE: ${{ inputs.force }}
-          EVENT: ${{ github.event_name }}
-          LIVE: ${{ vars.FORK_RELEASES_LIVE }}
-        run: |
-          # Hourly runs stay off until the variable FORK_RELEASES_LIVE is true; a run started by hand always works.
-          if [ "$EVENT" = schedule ] && [ "$LIVE" != true ]; then exit 0; fi
-          tag=$(gh release view --repo "$UPSTREAM" --json tagName --jq .tagName)
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName')
-          out=$(echo "$tags" | grep "^$tag-" || true)
-          # A failed release waits for its issue to be closed, so it can't spend Claude's usage every hour.
-          stuck=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"Release failed: $tag\" in:title" --json number --jq length)
-          if [ "$FORCE" = true ] || { [ -z "$out" ] && [ "$stuck" = 0 ]; }; then echo "run=true" >> "$GITHUB_OUTPUT"; fi
-          if [ -n "$out" ]; then
-            last=$(echo "$out" | sed -E -n "s/^$tag-[a-z]+\.([0-9]+)$/\1/p" | sort -n | tail -1)
-            echo "fix=$((${last:-1}+1))" >> "$GITHUB_OUTPUT"
-          fi
-  # Holds no certificate and can't write to the repository: everything from the merge runs here.
-  build:
-    needs: check
-    if: needs.check.outputs.run == 'true'
-    runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      TAG: ${{ needs.check.outputs.tag }}
+      issues: write
     outputs:
-      version: ${{ steps.app.outputs.version }}
+      run: ${{ steps.plan.outputs.run }}
+      version: ${{ steps.plan.outputs.version }}
+      real_version: ${{ steps.plan.outputs.real_version }}
+      kind: ${{ steps.plan.outputs.kind }}
+      tag: ${{ steps.plan.outputs.tag }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
+      prepare: ${{ steps.plan.outputs.prepare }}
+      upstream_tag: ${{ steps.plan.outputs.upstream_tag }}
+      trusted_sha: ${{ steps.trusted.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: bnuy
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
-      - name: Merge the release
-        id: merge
+      - id: trusted
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          KIND: ${{ inputs.kind }}
+          NOTE: ${{ inputs.note }}
+          NOTE_KO: ${{ inputs.note_ko }}
+          NOTE_ZH: ${{ inputs.note_zh }}
+          HEADING: ${{ inputs.heading }}
+          URGENT: ${{ inputs.urgent }}
+          ANNOUNCE: ${{ inputs.announce }}
+          PREPARE: ${{ inputs.prepare }}
+          AT: ${{ inputs.at }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RUN_NUMBER: ${{ github.run_number }}
+          LIVE: ${{ vars.FORK_RELEASES_LIVE }}
+          AGE_GATE_HOURS: ${{ vars.FORK_AGE_GATE_HOURS }}
+          ALWAYS_PREPARE: ${{ vars.FORK_RECALL_ALWAYS_PREPARE }}
+          REPO: ${{ github.repository }}
+          TRUSTED_SHA: ${{ steps.trusted.outputs.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/plan"
+          python3 -I scripts/fork_plan.py plan --output "$RUNNER_TEMP/plan/plan.json" --apply
+      - name: Daily check of the live release page
+        if: github.event_name == 'schedule' && steps.plan.outputs.daily == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 -I scripts/fork_doctor.py > "$RUNNER_TEMP/doctor.txt" 2>&1; then exit 0; fi
+          cat "$RUNNER_TEMP/doctor.txt"
+          title="Release page broken: $(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author 'app/github-actions' --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          # shellcheck disable=SC2016
+          { echo 'Installed copies would not read the live release page right. What the doctor says:'; echo
+            echo '```'; cat "$RUNNER_TEMP/doctor.txt"; echo '```'; echo
+            echo 'Fix the page with `scripts/fork_ship.sh note`, or pull the release with `scripts/fork_ship.sh pull`.'; } > "$RUNNER_TEMP/body.md"
+          if [ -n "$open" ]; then gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md"
+          else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/body.md"; fi
+      - if: steps.plan.outputs.run == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan/plan.json
+          retention-days: 1
+
+  # Recall follow-ups only. Merges Recall's recorded commit (by SHA, never the tag by name) and runs the check.
+  merge:
+    needs: plan
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.kind == 'recall'
+    runs-on: macos-26
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.merge.outputs.outcome }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.trusted_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - id: merge
+        env:
+          TRUSTED: ${{ needs.plan.outputs.trusted_sha }}
+        run: |
+          commit=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["upstream_commit"])' "$RUNNER_TEMP/plan/plan.json")
+          tag=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["upstream_tag"])' "$RUNNER_TEMP/plan/plan.json")
+          git config user.name neya
+          git config user.email 54977492+ayyneya@users.noreply.github.com
+          git fetch --no-tags "https://github.com/$UPSTREAM.git" "$commit"
+          [ "$(git rev-parse FETCH_HEAD)" = "$commit" ]
+          git diff "$(git merge-base HEAD "$commit")" "$commit" > "$RUNNER_TEMP/fork-upstream.diff"
+          if git merge --no-edit -m "Merge Recall $tag" "$commit"; then
+            if bash scripts/fork_check.sh > "$RUNNER_TEMP/fork-check.log" 2>&1; then outcome=clean; else outcome=check-failed; tail -200 "$RUNNER_TEMP/fork-check.log"; fi
+          else
+            outcome=conflict
+          fi
+          echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/merge"
+          if [ "$outcome" = clean ]; then
+            git bundle create "$RUNNER_TEMP/merge/merged.bundle" "$TRUSTED..HEAD"
+            git rev-parse HEAD > "$RUNNER_TEMP/merge/head"
+          else
+            # For the repair: the tree as it stands, with .git, the check log and Recall's diff.
+            cp "$RUNNER_TEMP/fork-upstream.diff" fork-upstream.diff
+            [ ! -f "$RUNNER_TEMP/fork-check.log" ] || cp "$RUNNER_TEMP/fork-check.log" fork-check.log
+            tar -cf "$RUNNER_TEMP/merge/tree.tar" .
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: merge
+          path: ${{ runner.temp }}/merge
+          retention-days: 1
+          compression-level: 1
+
+  # Only when the merge did not pass by itself. Claude repairs it; nothing built here is ever released.
+  repair:
+    needs: [plan, merge]
+    if: needs.merge.outputs.outcome == 'conflict' || needs.merge.outputs.outcome == 'check-failed'
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Install Claude (before the tree is unpacked)
+        run: npm install -g @anthropic-ai/claude-code@2.1.332
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: merge
+          path: ${{ runner.temp }}/merge
+      - name: Unpack the merge
+        run: |
+          mkdir "$RUNNER_TEMP/tree"
+          tar -xf "$RUNNER_TEMP/merge/tree.tar" -C "$RUNNER_TEMP/tree"
+      - name: Let Claude fix it
+        timeout-minutes: 45
+        working-directory: ${{ runner.temp }}/tree
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           cp .github/fork-release-claude.md "$RUNNER_TEMP/instructions.md"
           # Claude's one way to run anything: the check, without its token, from a file it can't change.
           printf '#!/bin/bash\ncd "%s"\nexec env -u CLAUDE_CODE_OAUTH_TOKEN bash scripts/fork_check.sh\n' "$PWD" > "$RUNNER_TEMP/fork-check"
           sudo install -d /usr/local/bin
           sudo install -o root -g wheel -m 0555 "$RUNNER_TEMP/fork-check" /usr/local/bin/fork-check
-          git config user.name neya
-          git config user.email 54977492+ayyneya@users.noreply.github.com
-          git fetch --no-tags "https://github.com/$UPSTREAM.git" "refs/tags/$TAG:refs/upstream/$TAG"
-          git diff "$(git merge-base HEAD "refs/upstream/$TAG")" "refs/upstream/$TAG" > fork-upstream.diff
-          git merge --no-edit -m "Merge Recall $TAG" "refs/upstream/$TAG" && echo "clean=true" >> "$GITHUB_OUTPUT" || echo "clean=false" >> "$GITHUB_OUTPUT"
-          # This exact code with this compiler: a check that passed for it before (here or on push) is not run again.
-          echo "seen=fork-check-$(git rev-parse 'HEAD^{tree}')-$(swiftc --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
-      - name: Was this code checked
-        id: seen
-        if: steps.merge.outputs.clean == 'true'
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/fork-check-ok
-          key: ${{ steps.merge.outputs.seen }}
-      - name: Check the merge
-        id: first
-        if: steps.merge.outputs.clean == 'true' && steps.seen.outputs.cache-hit != 'true'
-        continue-on-error: true
-        run: bash scripts/fork_check.sh > fork-check.log 2>&1 || { tail -200 fork-check.log; exit 1; }
-      - name: Mark the code checked
-        if: steps.first.outcome == 'success'
-        run: date > "$RUNNER_TEMP/fork-check-ok"
-      - if: steps.first.outcome == 'success'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}/fork-check-ok
-          key: ${{ steps.merge.outputs.seen }}
-      - name: Let Claude fix it
-        if: steps.merge.outputs.clean != 'true' || steps.first.outcome == 'failure'
-        timeout-minutes: 45
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: |
-          npm install -g @anthropic-ai/claude-code@2.1.332
           claude -p "$(cat "$RUNNER_TEMP/instructions.md")" \
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(/usr/local/bin/fork-check),Bash(git status),Bash(git diff),Bash(git rm:*)" \
-            --disallowedTools "Edit(.git/**),Edit(.github/**),Edit(scripts/fork_*),WebFetch,WebSearch"
-      - name: Commit any fixes
+            --disallowedTools "Edit(.git/**),Edit(.github/**),Edit(scripts/fork_*),Edit(scripts/update_patch*),Edit(app/Sources/Bunni/BunniDelta.swift),Edit(app/Sources/Bunni/BunniUpdate.swift),Edit(tests/BunniDeltaTests.swift),Edit(tests/test_fork_*),Edit(tests/update_*),Edit(tests/fixtures/fork/**),WebFetch,WebSearch"
+      - name: Commit the repair
+        working-directory: ${{ runner.temp }}/tree
+        env:
+          TAG: ${{ needs.plan.outputs.upstream_tag }}
+          TRUSTED: ${{ needs.plan.outputs.trusted_sha }}
         run: |
           rm -f fork-check.log fork-upstream.diff
           if git grep -n -E '^(<<<<<<<|>>>>>>>) ' -- app scripts tests docs; then exit 1; fi
+          git config user.name neya
+          git config user.email 54977492+ayyneya@users.noreply.github.com
           git add -A
           if [ -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then git commit --no-edit
           elif ! git diff --cached --quiet; then git commit -m "Fixes for Recall $TAG"; fi
-      - name: Final check
+          mkdir -p "$RUNNER_TEMP/repair"
+          git bundle create "$RUNNER_TEMP/repair/repaired.bundle" "$TRUSTED..HEAD"
+          git rev-parse HEAD > "$RUNNER_TEMP/repair/head"
+          git diff --name-only "$TRUSTED" HEAD > "$RUNNER_TEMP/repair/changed.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: repair
+          path: ${{ runner.temp }}/repair
+          retention-days: 1
+
+  # Approves exactly one commit for the build: the trusted one for a manual kind, else the merge or its repair.
+  guard:
+    needs: [plan, merge, repair]
+    if: >-
+      !cancelled() && needs.plan.outputs.run == 'true' &&
+      (needs.merge.result == 'success' || needs.merge.result == 'skipped') &&
+      (needs.repair.result == 'success' || needs.repair.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      approved_sha: ${{ steps.guard.outputs.approved }}
+      repaired: ${{ steps.guard.outputs.repaired }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.trusted_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - if: needs.merge.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: merge
+          path: ${{ runner.temp }}/merge
+      - if: needs.repair.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: repair
+          path: ${{ runner.temp }}/repair
+      - id: guard
         env:
-          FIRST: ${{ steps.first.outcome }}
-          SEEN: ${{ steps.seen.outputs.cache-hit }}
+          TRUSTED: ${{ needs.plan.outputs.trusted_sha }}
+          OUTCOME: ${{ needs.merge.outputs.outcome }}
         run: |
-          # A first check that passed (or one that passed before for this exact code) saw this code, since Claude only
-          # runs after a failure.
-          if [ "$FIRST" != success ] && [ "$SEEN" != true ]; then bash scripts/fork_check.sh; fi
-          python3 scripts/audit_public_source.py
+          candidate=$TRUSTED repaired=false
+          if [ -f "$RUNNER_TEMP/repair/repaired.bundle" ]; then
+            git fetch -q "$RUNNER_TEMP/repair/repaired.bundle" "+HEAD:refs/candidate"
+            candidate=$(cat "$RUNNER_TEMP/repair/head") repaired=true
+            echo "The repair changed:"; cat "$RUNNER_TEMP/repair/changed.txt"
+          elif [ -f "$RUNNER_TEMP/merge/merged.bundle" ]; then
+            git fetch -q "$RUNNER_TEMP/merge/merged.bundle" "+HEAD:refs/candidate"
+            candidate=$(cat "$RUNNER_TEMP/merge/head")
+          elif [ -n "$OUTCOME" ]; then
+            echo "The merge was not clean and there is no repair."; exit 1
+          fi
+          [ "$(git rev-parse refs/candidate 2>/dev/null || echo "$TRUSTED")" = "$candidate" ]
+          python3 -I scripts/fork_guard.py --trusted "$TRUSTED" --candidate "$candidate"
+          mkdir -p "$RUNNER_TEMP/approved"
+          if [ "$candidate" != "$TRUSTED" ]; then git bundle create "$RUNNER_TEMP/approved/approved.bundle" "$TRUSTED..$candidate"; fi
+          echo "$candidate" > "$RUNNER_TEMP/approved/sha"
+          echo "approved=$candidate" >> "$GITHUB_OUTPUT"
+          echo "repaired=$repaired" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: approved
+          path: ${{ runner.temp }}/approved
+          retention-days: 1
+
+  # A fresh runner that has run nothing of the merge or the repair; tracked files of the approved commit only.
+  build:
+    needs: [plan, guard]
+    if: ${{ !cancelled() && needs.guard.result == 'success' }}
+    runs-on: macos-26
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.trusted_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: approved
+          path: ${{ runner.temp }}/approved
+      - name: Check out the approved commit
+        id: tree
+        env:
+          APPROVED: ${{ needs.guard.outputs.approved_sha }}
+        run: |
+          if [ -f "$RUNNER_TEMP/approved/approved.bundle" ]; then git fetch -q "$RUNNER_TEMP/approved/approved.bundle" "+HEAD:refs/approved"; fi
+          git checkout -q --detach "$APPROVED"
+          git clean -ffdxq
+          [ "$(git rev-parse HEAD)" = "$APPROVED" ]
+          echo "seen=fork-check-$(git rev-parse 'HEAD^{tree}')-$(swiftc --version 2>&1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "engine=$(python3 -I -c 'import json; print(json.load(open("app/Resources/release.json"))["runtimeSHA256"])')" >> "$GITHUB_OUTPUT"
+      - name: Was this code checked
+        id: seen
+        if: needs.plan.outputs.kind != 'recall'
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/fork-check-ok
+          key: ${{ steps.tree.outputs.seen }}
+      - name: Check
+        if: steps.seen.outputs.cache-hit != 'true'
+        run: bash scripts/fork_check.sh
+      - name: Audit the public source
+        run: python3 -I scripts/audit_public_source.py
+      - name: Engine cache
+        id: engine
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/engine-cache
+          key: engine-${{ steps.tree.outputs.engine }}
       - name: Build the app
-        id: app
         env:
           GH_TOKEN: ${{ github.token }}
-          FIX: ${{ needs.check.outputs.fix }}
         run: |
-          version=${TAG#v}-bunni${FIX:+.$FIX}
-          python3 scripts/fork_release.py --tag "$TAG" --version "$version" --output "$RUNNER_TEMP/out"
-          git bundle create "$RUNNER_TEMP/out/merged.bundle" HEAD
-          tar -cf "$RUNNER_TEMP/build.tar" -C "$RUNNER_TEMP/out" "Recall (Bunni).app" app.entitlements merged.bundle
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+          python3 -I scripts/fork_release.py --plan "$RUNNER_TEMP/plan/plan.json" --output "$RUNNER_TEMP/out" \
+            --engine-cache "$RUNNER_TEMP/engine-cache"
+          tar -cf "$RUNNER_TEMP/build.tar" -C "$RUNNER_TEMP/out" .
+      - if: steps.engine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/engine-cache
+          key: engine-${{ steps.tree.outputs.engine }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: build
           path: ${{ runner.temp }}/build.tar
           retention-days: 1
           compression-level: 0
-  # Holds the certificate and can publish, so it runs no script from the repository, merged or not: everything it
-  # does is written here, in a file the job's own token can't change.
-  publish:
-    needs: [check, build]
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: facts
+          path: ${{ runner.temp }}/out/facts.json
+          retention-days: 1
+
+  # From here the version number is used, whatever happens next: one number never has two signed builds.
+  claim:
+    needs: [plan, guard, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: facts
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: approved
+          path: ${{ runner.temp }}/approved
+      - name: Tag the approved commit with the ledger
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED: ${{ needs.guard.outputs.approved_sha }}
+          TRUSTED: ${{ needs.plan.outputs.trusted_sha }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          KIND: ${{ needs.plan.outputs.kind }}
+        run: |
+          ledger=$(jq -r --slurpfile facts "$RUNNER_TEMP/facts.json" \
+            '.ledger | "kind=\(.kind) urgent=\(.urgent) quiet-since=\(.["quiet-since"]) urgent-below=\(.["urgent-below"]) base=\(.base) engine=\($facts[0].engine_sha256) format=1 leaf=26df528b7852fe567b835e08371499b7415d5dd9"' \
+            "$RUNNER_TEMP/plan/plan.json")
+          echo "$ledger"
+          git init -q repo && cd repo
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          git fetch -q --no-tags origin "$TRUSTED"
+          if [ -f "$RUNNER_TEMP/approved/approved.bundle" ]; then git fetch -q "$RUNNER_TEMP/approved/approved.bundle" "+HEAD:refs/approved"; fi
+          git -c user.name=neya -c user.email=54977492+ayyneya@users.noreply.github.com tag -a "v$VERSION" "$APPROVED" -m "$ledger"
+          # A Recall follow-up lives on a side branch until it is live: bnuy is not touched here.
+          if [ "$KIND" = recall ]; then git push -q origin "$APPROVED:refs/heads/release/v$VERSION"; fi
+          # Fails if the tag exists already, so two runs can never claim the same number.
+          git push -q origin "refs/tags/v$VERSION"
+
+  # Holds the certificate: no checkout, no repository code, inline shell only.
+  sign:
+    needs: [plan, guard, build, claim]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && needs.guard.result == 'success' &&
+      (needs.claim.result == 'success' || (needs.plan.outputs.dry_run == 'true' && needs.claim.result == 'skipped')) }}
     runs-on: macos-26
     timeout-minutes: 30
+    environment: signing
+    permissions: {}
     env:
-      TAG: ${{ needs.check.outputs.tag }}
-      VERSION: ${{ needs.build.outputs.version }}
-      PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: bnuy
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: build
           path: ${{ runner.temp }}
-      - name: Refuse a merge that changes the release itself
+      - name: Unpack the app and its entitlements
         run: |
           mkdir "$RUNNER_TEMP/out"
-          tar -xf "$RUNNER_TEMP/build.tar" -C "$RUNNER_TEMP/out"
-          git fetch "$RUNNER_TEMP/out/merged.bundle" HEAD:refs/heads/merged
-          git merge-base --is-ancestor origin/bnuy merged
-          changed=$(git diff --name-only origin/bnuy merged -- .github/workflows .github/fork-release-claude.md scripts/fork_check.sh scripts/fork_release.py scripts/fork_certificate.sh scripts/fork_delta.py scripts/fork_delta.c)
-          if [ -n "$changed" ]; then echo "The merge changed: $changed"; exit 1; fi
-      - name: Sign and package
+          tar -xf "$RUNNER_TEMP/build.tar" -C "$RUNNER_TEMP/out" "./Recall (Bunni).app" ./app.entitlements
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$RUNNER_TEMP/out/Recall (Bunni).app/Contents/Info.plist")" = "$VERSION" ]
+      - name: Import the certificate
         env:
           P12: ${{ secrets.FORK_CERT_P12 }}
           PASSWORD: ${{ secrets.FORK_CERT_PASSWORD }}
         run: |
-          out=$RUNNER_TEMP/out
-          app="$out/Recall (Bunni).app"
-          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$VERSION" ]
           keychain=$RUNNER_TEMP/fork.keychain-db
           lock=$(openssl rand -hex 16)
           security create-keychain -p "$lock" "$keychain"
@@ -194,87 +463,392 @@ jobs:
           security unlock-keychain -p "$lock" "$keychain"
           # codesign only finds an identity in a keychain on the search list, even when told which keychain to use.
           security list-keychains -d user -s "$keychain"
+          umask 077
           printf %s "$P12" | base64 -D > "$RUNNER_TEMP/certificate.p12"
           security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign > /dev/null
           rm "$RUNNER_TEMP/certificate.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$lock" "$keychain" > /dev/null
+      - name: Sign the app
+        run: |
+          keychain=$RUNNER_TEMP/fork.keychain-db
+          app="$RUNNER_TEMP/out/Recall (Bunni).app"
           # The certificate keeps the name it was made with: a new one would mean everyone reinstalls by hand.
           identity=$(security find-identity -p codesigning "$keychain" | awk '/RecallDiscord/ {print $2; exit}')
           sign=(codesign --force --timestamp=none --keychain "$keychain" --sign "$identity")
           for item in ow2-setup ow2-pipeline libpipeline_prepare.dylib pipeline-prepare pipeline-warm "Rosetta Check.app"; do "${sign[@]}" "$app/Contents/Helpers/$item"; done
-          "${sign[@]}" --entitlements "$out/app.entitlements" "$app"
+          "${sign[@]}" --entitlements "$RUNNER_TEMP/out/app.entitlements" "$app"
           codesign --verify --deep --strict "$app"
+      - name: Leaf pin
+        run: |
           # Installed copies only accept this exact certificate: a release signed with any other would strand everyone.
-          codesign --verify --deep --strict -R='identifier "org.overwatch2mac.launcher.bunni" and certificate leaf = H"26df528b7852fe567b835e08371499b7415d5dd9"' "$app"
-          security delete-keychain "$keychain"
-          mkdir "$RUNNER_TEMP/stage"
-          ditto "$app" "$RUNNER_TEMP/stage/Recall (Bunni).app"
+          codesign --verify --deep --strict -R='identifier "org.overwatch2mac.launcher.bunni" and certificate leaf = H"26df528b7852fe567b835e08371499b7415d5dd9"' "$RUNNER_TEMP/out/Recall (Bunni).app"
+      - name: Make the image
+        run: |
+          mkdir "$RUNNER_TEMP/stage" "$RUNNER_TEMP/signed"
+          ditto "$RUNNER_TEMP/out/Recall (Bunni).app" "$RUNNER_TEMP/stage/Recall (Bunni).app"
           ln -s /Applications "$RUNNER_TEMP/stage/Applications"
-          # Named as the app's own update check looks for it first (Brand.diskImage): Recall-1.6.7-bunni.dmg.
-          image=Recall-$VERSION.dmg
-          hdiutil create -quiet -volname "Recall (Bunni)" -fs HFS+ -format UDZO -srcfolder "$RUNNER_TEMP/stage" "$out/$image"
-          (cd "$out" && shasum -a 256 "$image" > "$image.sha256")
-      - name: Make update patches
-        # Small downloads for people a few versions behind (docs/bunni-delta-updates-spec.md). Never holds up a release.
-        continue-on-error: true
-        timeout-minutes: 10
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/fork_delta.py release --image "$RUNNER_TEMP/out/Recall-$VERSION.dmg" --version "$VERSION" --repo "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/out/delta"
-      - name: Publish
-        if: env.PUBLISH == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ inputs.notes }}
+          # Named as the app's own update check looks for it first (Brand.diskImage).
+          hdiutil create -quiet -volname "Recall (Bunni)" -fs HFS+ -format UDZO -srcfolder "$RUNNER_TEMP/stage" "$RUNNER_TEMP/signed/Recall-$VERSION.dmg"
+      - name: Sign the image
         run: |
-          out=$RUNNER_TEMP/out
-          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" merged:bnuy
-          gh release view "$TAG" --repo "$UPSTREAM" --json body --jq .body > "$RUNNER_TEMP/recall.md"
-          # Before the first release there is none: its notes list Bunni's changes since plain Recall (main).
-          last=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
-          # One plain line, not commit titles (neya edits the page by hand when there's more to say).
-          if [ -n "$NOTES" ]; then echo "- $NOTES"; elif [ "${last%%-*}" = "$TAG" ]; then echo "- Small fixes"; else echo "- Updated to Recall ${TAG#v}"; fi > "$RUNNER_TEMP/changes.md"
-          # The app shows the bullets under the first "What's new". Recall's notes stay whole except its own download's
-          # checksum, and names lose their @ so this release doesn't mention those people.
-          python3 -I - <<'NOTES'
-          import os,re
-          temp=os.environ["RUNNER_TEMP"];version=os.environ["TAG"][1:]
-          bare=lambda text:re.sub(r"(?<![\w`/.-])@(?=[A-Za-z0-9])","",text)
-          recall=re.sub(r"<details>\s*<summary>\s*Verify.*?</details>\s*","",open(f"{temp}/recall.md").read(),flags=re.S|re.I)
-          changes=open(f"{temp}/changes.md").read().strip()
-          open(f"{temp}/notes.md","w").write(f"""Bunni: Recall {version} with bunni's changes, including the full Discord card. Unsigned: the first time, open it from System Settings › Privacy & Security › Open Anyway.
+          keychain=$RUNNER_TEMP/fork.keychain-db
+          image=$RUNNER_TEMP/signed/Recall-$VERSION.dmg
+          identity=$(security find-identity -p codesigning "$keychain" | awk '/RecallDiscord/ {print $2; exit}')
+          codesign --force --timestamp=none --keychain "$keychain" --sign "$identity" -i org.overwatch2mac.launcher.bunni.image "$image"
+          codesign --verify -R='identifier "org.overwatch2mac.launcher.bunni.image" and certificate leaf = H"26df528b7852fe567b835e08371499b7415d5dd9"' "$image"
+          # After signing, because signing changes the file.
+          (cd "$RUNNER_TEMP/signed" && shasum -a 256 "Recall-$VERSION.dmg" > "Recall-$VERSION.dmg.sha256")
+      - name: Delete the keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/fork.keychain-db" 2>/dev/null || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+          retention-days: 1
+          compression-level: 0
 
-          ## What's new
+  # The new app runs here and nowhere else before publishing.
+  smoke:
+    needs: [plan, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    runs-on: macos-26
+    timeout-minutes: 10
+    permissions: {}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+      - name: Launch for 15 seconds
+        run: |
+          point=$RUNNER_TEMP/mount
+          mkdir "$point" "$RUNNER_TEMP/try"
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$point" "$RUNNER_TEMP/signed/Recall-$VERSION.dmg" > /dev/null
+          ditto "$point/Recall (Bunni).app" "$RUNNER_TEMP/try/Recall (Bunni).app"
+          hdiutil detach "$point" -force > /dev/null
+          reports=~/Library/Logs/DiagnosticReports
+          mkdir -p "$reports"
+          count() { find "$reports" -maxdepth 1 -name '*Recall*' | wc -l | tr -d ' '; }
+          before=$(count)
+          "$RUNNER_TEMP/try/Recall (Bunni).app/Contents/MacOS/Recall" > "$RUNNER_TEMP/launch.log" 2>&1 &
+          pid=$!
+          sleep 15
+          if ! kill -0 "$pid" 2>/dev/null; then echo "The app quit within 15 seconds:"; cat "$RUNNER_TEMP/launch.log"; exit 1; fi
+          kill "$pid"
+          if [ "$(count)" != "$before" ]; then echo "The app left a crash report:"; find "$reports" -maxdepth 1 -name '*Recall*'; exit 1; fi
+          echo "The app ran for 15 seconds without a crash."
 
-          {bare(changes)}
-
-          ## From Recall {version}
-
-          <details>
-          <summary>Recall's release notes</summary>
-
-          {bare(recall).strip()}
-
-          </details>
-          """)
-          NOTES
-          gh release create "v$VERSION" "$out/Recall-$VERSION.dmg" "$out/Recall-$VERSION.dmg.sha256" --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse merged)" --title "Recall (Bunni) ${VERSION/-bunni/}" --notes-file "$RUNNER_TEMP/notes.md" --latest
-      - name: Attach update patches
-        if: env.PUBLISH == 'true'
-        continue-on-error: true
+  # Bases, patches and the installed copies' own update code on the exact files to be published.
+  patches:
+    needs: [plan, build, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.trusted_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: facts
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+      - name: Base cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/base-cache
+          key: bases-${{ github.run_id }}
+          restore-keys: bases-
+      - name: Make the patches
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          shopt -s nullglob
-          files=("$RUNNER_TEMP"/out/delta/*.delta1)
-          [ ${#files[@]} -eq 0 ] || gh release upload "v$VERSION" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-  report:
-    needs: [check, build, publish]
-    if: failure() && (github.event_name == 'schedule' || inputs.publish)
+          python3 -I scripts/fork_patches.py --image "$RUNNER_TEMP/signed/Recall-$VERSION.dmg" --version "$VERSION" \
+            --facts "$RUNNER_TEMP/facts.json" --output "$RUNNER_TEMP/patches" --cache "$RUNNER_TEMP/base-cache"
+      - uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/base-cache
+          key: bases-${{ github.run_id }}
+      - name: Installed copies update to it, by patch and by image
+        run: |
+          bash scripts/fork_legacy_update.sh --image "$RUNNER_TEMP/signed/Recall-$VERSION.dmg" --version "$VERSION" \
+            --patches "$RUNNER_TEMP/patches" --bases "$RUNNER_TEMP/patches.bases"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: patches
+          path: |
+            ${{ runner.temp }}/patches/*.delta1
+            ${{ runner.temp }}/patches/patches.json
+          retention-days: 1
+          compression-level: 0
+
+  verify:
+    needs: [plan, guard, build, sign, smoke, patches]
+    if: ${{ !cancelled() && needs.smoke.result == 'success' && needs.patches.result == 'success' }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.trusted_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: build
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed
+          path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: patches
+          path: ${{ runner.temp }}/patches
+      - name: Check everything that will be published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KIND: ${{ needs.plan.outputs.kind }}
+          UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+          APPROVED: ${{ needs.guard.outputs.approved_sha }}
+        run: |
+          mkdir "$RUNNER_TEMP/build"
+          tar -xf "$RUNNER_TEMP/build.tar" -C "$RUNNER_TEMP/build"
+          recall=()
+          if [ "$KIND" = recall ]; then
+            gh release view "$UPSTREAM_TAG" --repo "$UPSTREAM" --json body --jq .body > "$RUNNER_TEMP/recall.md"
+            recall=(--recall-notes "$RUNNER_TEMP/recall.md")
+          fi
+          python3 -I scripts/fork_verify.py --plan "$RUNNER_TEMP/plan/plan.json" --build "$RUNNER_TEMP/build" \
+            --signed "$RUNNER_TEMP/signed" --patches "$RUNNER_TEMP/patches" --approved-sha "$APPROVED" \
+            --output "$RUNNER_TEMP/publish" ${recall[@]+"${recall[@]}"}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: publish
+          path: ${{ runner.temp }}/publish
+          retention-days: 1
+          compression-level: 0
+
+  release:
+    needs: [plan, guard, verify, smoke]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.smoke.result == 'success' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      KIND: ${{ needs.plan.outputs.kind }}
+      DRY: ${{ needs.plan.outputs.dry_run }}
+      PREPARE: ${{ needs.plan.outputs.prepare }}
+      REPAIRED: ${{ needs.guard.outputs.repaired }}
+      ALWAYS_PREPARE: ${{ vars.FORK_RECALL_ALWAYS_PREPARE }}
+      APPROVED: ${{ needs.guard.outputs.approved_sha }}
+      TRUSTED: ${{ needs.plan.outputs.trusted_sha }}
+      UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.plan.outputs.trusted_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: publish
+          path: ${{ runner.temp }}/publish
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: approved
+          path: ${{ runner.temp }}/approved
+      - name: Check the files against publish.json
+        run: |
+          cd "$RUNNER_TEMP/publish"
+          [ "$(jq -r .approved_sha publish.json)" = "$APPROVED" ]
+          [ "$(jq -r .version publish.json)" = "$VERSION" ]
+          [ "$(shasum -a 256 body.md | cut -d' ' -f1)" = "$(jq -r .body_sha256 publish.json)" ]
+          jq -r '.files[] | "\(.sha256)  \(.name)"' publish.json | shasum -a 256 -c -
+          if [ "$DRY" != true ]; then
+            ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION")
+            sha=$(jq -r .object.sha <<< "$ref")
+            if [ "$(jq -r .object.type <<< "$ref")" = tag ]; then sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha); fi
+            [ "$sha" = "$APPROVED" ] || { echo "The tag v$VERSION points to $sha, not the approved $APPROVED"; exit 1; }
+          fi
+      - name: Create the draft
+        run: |
+          title="Recall (Bunni) ${VERSION/-bunni/}"
+          if [ "$DRY" = true ]; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$TRUSTED" --title "$title [practice]" --notes-file "$RUNNER_TEMP/publish/body.md"
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$title" --notes-file "$RUNNER_TEMP/publish/body.md"
+          fi
+      - name: Upload the files
+        run: |
+          for name in $(jq -r '.files[].name' "$RUNNER_TEMP/publish/publish.json"); do
+            gh release upload "$TAG" "$RUNNER_TEMP/publish/$name" --repo "$GITHUB_REPOSITORY"
+          done
+      - name: Read the draft back
+        run: |
+          id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > "$RUNNER_TEMP/draft.json"
+          python3 -I - "$RUNNER_TEMP/draft.json" "$RUNNER_TEMP/publish/publish.json" <<'CHECK'
+          import json, sys
+          draft, publish = (json.load(open(path)) for path in sys.argv[1:3])
+          got = {a['name']: (a['size'], (a.get('digest') or '').removeprefix('sha256:')) for a in draft['assets']}
+          want = {f['name']: (f['bytes'], f['sha256']) for f in publish['files']}
+          if set(got) != set(want):
+              sys.exit(f'The draft has {sorted(got)}, not {sorted(want)}')
+          for name, (size, digest) in want.items():
+              if got[name][0] != size or (got[name][1] and got[name][1] != digest):
+                  sys.exit(f'{name} on the draft is not the file that was checked')
+          if any(not got[name][1] for name in want):
+              print('The API gave no digest for a draft asset; the published release is checked by the doctor.')
+          print(f'The draft holds exactly the {len(want)} checked files.')
+          CHECK
+      - name: Practice run ends here
+        if: needs.plan.outputs.dry_run == 'true'
+        run: |
+          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          { echo "### Practice run of $VERSION: everything passed, nothing was published"
+            echo "The signed image and patches stay with this run for one day (artifacts signed and patches)."
+            echo "A practice build never updates itself: no installed copy can be offered its version."; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Recall has not moved
+        if: needs.plan.outputs.dry_run != 'true' && needs.plan.outputs.kind == 'recall'
+        run: |
+          [ "$(gh release view --repo "$UPSTREAM" --json tagName --jq .tagName)" = "$UPSTREAM_TAG" ]
+          recorded=$(jq -r .upstream_commit "$RUNNER_TEMP/publish/plan.json")
+          [ "$(gh api "repos/$UPSTREAM/commits/$UPSTREAM_TAG" --jq .sha)" = "$recorded" ]
+      - name: Publish
+        id: publish
+        if: needs.plan.outputs.dry_run != 'true'
+        run: |
+          live=false
+          if [ "$PREPARE" != true ]; then
+            if [ "$KIND" != recall ]; then live=true
+            elif [ "$REPAIRED" != true ] && [ "$ALWAYS_PREPARE" != true ]; then live=true; fi
+          fi
+          echo "live=$live" >> "$GITHUB_OUTPUT"
+          if [ "$live" = true ] && [ "$KIND" = recall ]; then
+            # Fast-forward only: if bnuy moved since, this fails and nothing is published.
+            git fetch -q "$RUNNER_TEMP/approved/approved.bundle" "+HEAD:refs/approved"
+            git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$APPROVED:refs/heads/bnuy"
+          fi
+          if [ "$live" = true ]; then gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          else gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false; fi
+      - name: Check it as installed copies will
+        if: needs.plan.outputs.dry_run != 'true'
+        env:
+          LIVE: ${{ steps.publish.outputs.live }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            code=0; python3 -I scripts/fork_doctor.py --tag "$TAG" || code=$?
+            if [ $code = 0 ]; then break; fi
+            if [ $code = 1 ]; then
+              echo "A rule is broken: pulling $TAG."
+              if [ "$LIVE" = true ]; then
+                read -r _ previous < <(python3 -I scripts/fork_releases.py pull-target "$TAG")
+                gh release edit "$previous" --repo "$GITHUB_REPOSITORY" --latest
+              fi
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --title "$(python3 -I scripts/fork_releases.py title "$TAG" --pulled)"
+              exit 1
+            fi
+            [ $attempt = 5 ] || sleep 40
+          done
+          if [ "$code" = 2 ]; then echo "Published, but could not be checked: run scripts/fork_ship.sh status."; exit 1; fi
+      - name: Summary
+        if: needs.plan.outputs.dry_run != 'true'
+        env:
+          LIVE: ${{ steps.publish.outputs.live }}
+        run: |
+          python3 -I - "$RUNNER_TEMP/publish/plan.json" "$RUNNER_TEMP/publish/publish.json" "$LIVE" <<'SUMMARY' >> "$GITHUB_STEP_SUMMARY"
+          import json, sys
+          plan, publish = (json.load(open(path)) for path in sys.argv[1:3])
+          shown = plan['version'].replace('-bunni.', '.').replace('-bunni', '')
+          patches = [f for f in publish['files'] if f['name'].endswith('.delta1')]
+          patch = ', '.join(f"patch {f['bytes'] / 1e6:.1f} MB from {f['name'].rsplit('.from-', 1)[1][:-7]}" for f in patches[:2]) or 'no patch'
+          state = 'Published' if sys.argv[3] == 'true' else 'Prepared'
+          print(f"{state} {shown} ({plan['kind']}) · {patch} · players see: \"{plan['note']['en'][0]}\"")
+          SUMMARY
+      - name: Remove the draft after a failure
+        if: failure()
+        run: |
+          if [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" = true ]; then
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+
+  report:
+    needs: [plan, merge, repair, guard, build, claim, sign, smoke, patches, verify, release]
+    if: always() && (needs.plan.outputs.run == 'true' || (needs.plan.result == 'failure' && github.event_name == 'schedule'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      actions: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.check.outputs.tag }}
+          RESULTS: ${{ toJSON(needs) }}
+          KIND: ${{ needs.plan.outputs.kind }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          UPSTREAM_TAG: ${{ needs.plan.outputs.upstream_tag }}
+          DRY: ${{ needs.plan.outputs.dry_run }}
+          REPAIRED: ${{ needs.guard.outputs.repaired }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "Release failed: $TAG" --body "Nothing was published, and existing installs are fine. Close this issue to let the job try again. Run log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          failed=$(jq -r 'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled")) | map(.key) | join(", ")' <<< "$RESULTS")
+          if [ "$KIND" = recall ]; then name=$UPSTREAM_TAG; else name=v$VERSION; fi
+          [ -n "$name" ] && [ "$name" != v ] || name="the release plan"
+          if [ -z "$failed" ]; then
+            echo "Release run finished: $name" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$KIND" = recall ] && [ "$DRY" != true ]; then
+              issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author 'app/github-actions' --json number,title \
+                --jq ".[] | select(.title | startswith(\"Recall ${UPSTREAM_TAG#v} is out.\")) | .number" | head -1)
+              if [ -n "$issue" ]; then
+                if [ "$REPAIRED" = true ]; then
+                  gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "Bunni $VERSION is prepared: the merge needed repairs, so players see nothing until \`scripts/fork_ship.sh promote\`. Run: $RUN"
+                else
+                  gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --comment "Bunni $VERSION is out. Run: $RUN"
+                fi
+              fi
+            fi
+            exit 0
+          fi
+          echo "Release run failed in: $failed" >> "$GITHUB_STEP_SUMMARY"
+          # The signed files of a failed run do not stay downloadable.
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name == "signed" or .name == "patches" or .name == "publish") | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
+          [ "$DRY" != true ] || exit 1
+          title="Release failed: $name"
+          body="Failed in: $failed. If the release job had already published, the run's summary says so; otherwise nothing was published and existing installs are fine. Close this issue to let the hourly job try again. Run: $RUN"
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author 'app/github-actions' --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -1)
+          if [ -n "$open" ]; then gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+          exit 1

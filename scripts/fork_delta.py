@@ -940,6 +940,50 @@ def candidates(releases, version):
     return out
 
 
+def base_facts(app):
+    """What the kind contract compares (updates-v2 spec 10.4): the engine, the minimum macOS and the permissions."""
+    facts = {'engine_sha256': None, 'minimum_macos': info_plist(app).get('LSMinimumSystemVersion'),
+             'entitlements_sha256': None}
+    try:
+        facts['engine_sha256'] = json.loads((app/'Contents/Resources/release.json').read_text())['runtimeSHA256'].lower()
+    except (OSError, ValueError, KeyError, AttributeError):
+        pass
+    try:
+        found = subprocess.run(['codesign', '-d', '--entitlements', '-', '--xml', str(app)], capture_output=True)
+    except OSError:
+        return facts
+    if found.returncode == 0:
+        try:
+            entitlements = plistlib.loads(found.stdout) if found.stdout.strip() else {}
+            facts['entitlements_sha256'] = entitlements_digest(entitlements)
+        except Exception:  # noqa: BLE001 - unreadable entitlements only make the contract say "use big"
+            pass
+    return facts
+
+
+def patches_record(version, records):
+    """patches.json: the patches made, the bases with none and why, and the facts of every base that was read."""
+    out = {'version': version, 'patches': [], 'skipped': [], 'bases': []}
+    for record in records.values():
+        if record.get('name'):
+            out['patches'].append({'from': record['from'], 'to': version, 'format': 1, 'file': record['name'],
+                                   'bytes': record['bytes'], 'seconds': record.get('seconds', 0.0),
+                                   'gzip': bool(record.get('gzip'))})
+        else:
+            out['skipped'].append({'from': record['from'], 'reason': record.get('reason') or 'no patch'})
+        if 'minimum_macos' in record:
+            out['bases'].append({'version': record['from'], 'engine_sha256': record.get('engine_sha256'),
+                                 'minimum_macos': record.get('minimum_macos'),
+                                 'entitlements_sha256': record.get('entitlements_sha256'),
+                                 'image': record.get('image')})
+    return out
+
+
+def entitlements_digest(entitlements):
+    """The same digest fork_release.py writes into facts.json, whatever the property list's layout."""
+    return hashlib.sha256(json.dumps(entitlements, sort_keys=True).encode()).hexdigest()
+
+
 class Release:
     """Seams for the tests: GitHub and the disk image tools."""
     releases = staticmethod(lambda repo: gh_json(f'repos/{repo}/releases?per_page=30'))
@@ -949,15 +993,19 @@ class Release:
     detach = staticmethod(detach)
     requirement = staticmethod(leaf_requirement)
     signed = staticmethod(signed)
+    facts = staticmethod(base_facts)
 
 
-def release(image, version, repo, output, bases=3, max_ratio=0.30, gzip_wrap=True, seams=Release):
+def release(image, version, repo, output, bases=3, max_ratio=0.30, gzip_wrap=True, seams=Release, base_images=None):
+    """Patches to the new image. With `base_images` (updates-v2 spec 9.1) the bases are those local images, chosen
+    and checked by fork_patches.py; without, the newest releases of `repo` (the old lookup, kept for one release).
+    Writes patches.json beside the patches: each base, its facts, and its patch or the reason there is none."""
     image, output = Path(image), Path(output)
     if not VERSION.match(version) or not image.name.endswith(f'-{version}.dmg'):
         raise SystemExit(f'{image.name} is not the image of {version}')
     prefix = image.name[:-len(f'-{version}.dmg')]
     limit = int(max_ratio * image.stat().st_size)
-    lines, mounts, made = [], [], []
+    lines, mounts, made, records = [], [], [], {}
     started = time.time()
     tool()
     with tempfile.TemporaryDirectory(prefix='fork-delta-release-') as work:
@@ -970,7 +1018,39 @@ def release(image, version, repo, output, bases=3, max_ratio=0.30, gzip_wrap=Tru
                 raise SystemExit(f'{target.name} is {info.get("CFBundleShortVersionString")}, not {version}')
             requirement = seams.requirement(target, work)
             usable = []
-            for x, asset, checksum in candidates(seams.releases(repo), version)[:MAX_CANDIDATES]:
+
+            def capable(x, app):
+                base_info = info_plist(app)
+                flag = base_info.get('BunniDeltaFormat')
+                if base_info.get('CFBundleIdentifier') != info.get('CFBundleIdentifier'):
+                    return 'another app'
+                if not isinstance(flag, int) or isinstance(flag, bool) or flag < 1:
+                    return 'not patch-capable (no BunniDeltaFormat)'
+                if base_info.get('CFBundleShortVersionString') != x:
+                    return 'its app has another version'
+                if not seams.signed(app, requirement):
+                    return 'not signed with this release certificate'
+                return None
+
+            for disk in base_images or []:
+                disk = Path(disk)
+                x = disk.name[len(prefix) + 1:-len('.dmg')] if disk.name.startswith(prefix + '-') else disk.stem
+                why = None
+                try:
+                    app = the_app(seams.attach(disk, work))
+                    mounts.append(app.parent)
+                    x = info_plist(app).get('CFBundleShortVersionString') or x
+                    records[x] = {'from': x, 'to': version, 'format': 1, 'image': disk.name, **seams.facts(app)}
+                    why = capable(x, app)
+                    if why is None:
+                        usable.append((x, app))
+                except (DeltaError, subprocess.CalledProcessError, OSError) as error:
+                    why = f'could not be read ({error})'
+                if why:
+                    records.setdefault(x, {'from': x, 'to': version, 'format': 1, 'image': disk.name})['reason'] = why
+                    lines.append(f'{x}: no patch, {why}')
+            for x, asset, checksum in ([] if base_images is not None else
+                                       candidates(seams.releases(repo), version)[:MAX_CANDIDATES]):
                 if len(usable) >= bases:
                     break
                 why = None
@@ -985,17 +1065,8 @@ def release(image, version, repo, output, bases=3, max_ratio=0.30, gzip_wrap=Tru
                     else:
                         app = the_app(seams.attach(disk, work))
                         mounts.append(app.parent)
-                        base_info = info_plist(app)
-                        flag = base_info.get('BunniDeltaFormat')
-                        if base_info.get('CFBundleIdentifier') != info.get('CFBundleIdentifier'):
-                            why = 'another app'
-                        elif not isinstance(flag, int) or isinstance(flag, bool) or flag < 1:
-                            why = 'not patch-capable (no BunniDeltaFormat)'
-                        elif base_info.get('CFBundleShortVersionString') != x:
-                            why = 'its app has another version'
-                        elif not seams.signed(app, requirement):
-                            why = 'not signed with this release certificate'
-                        else:
+                        why = capable(x, app)
+                        if why is None:
                             usable.append((x, app))
                 except (DeltaError, subprocess.CalledProcessError, OSError) as error:
                     why = f'could not be read ({error})'
@@ -1007,6 +1078,18 @@ def release(image, version, repo, output, bases=3, max_ratio=0.30, gzip_wrap=Tru
 
             def one(x, app):
                 began = time.time()
+                record = records.setdefault(x, {'from': x, 'to': version, 'format': 1})
+                text = attempt(x, app, began)
+                record['seconds'] = round(time.time() - began, 1)
+                patch = work/f'{prefix}-{version}.from-{x}.delta1'
+                if patch in made:
+                    record.update(name=patch.name, bytes=patch.stat().st_size,
+                                  gzip=sum(1 for e in show(patch)['entries'] if 'gzip' in e))
+                else:
+                    record['reason'] = text.split(', ', 1)[-1] if ', ' in text else text
+                return text
+
+            def attempt(x, app, began):
                 patch = work/f'{prefix}-{version}.from-{x}.delta1'
                 try:
                     make_patch(app, target, patch, gzip_wrap=gzip_wrap, shared=shared, limit=limit)
@@ -1039,6 +1122,7 @@ def release(image, version, repo, output, bases=3, max_ratio=0.30, gzip_wrap=Tru
         staging.mkdir(parents=True)
         for patch in made:
             shutil.move(str(patch), staging/patch.name)
+        (staging/'patches.json').write_text(json.dumps(patches_record(version, records), indent=1) + '\n')
         shutil.rmtree(output, ignore_errors=True)
         staging.rename(output)
     lines.append(f'{len(made)} patch(es) in {time.time() - started:.0f} s')
@@ -1068,7 +1152,8 @@ def main():
     publish = commands.add_parser('release')
     publish.add_argument('--image', type=Path, required=True)
     publish.add_argument('--version', required=True)
-    publish.add_argument('--repo', required=True)
+    publish.add_argument('--repo', help='unused with --base-image; kept so that an older workflow file still works')
+    publish.add_argument('--base-image', type=Path, action='append', help='a base chosen by fork_patches.py; repeat')
     publish.add_argument('--output', type=Path, required=True)
     publish.add_argument('--bases', type=int, default=3)
     publish.add_argument('--max-ratio', type=float, default=0.30)
@@ -1090,7 +1175,10 @@ def main():
         elif args.command == 'show':
             print(json.dumps(show(args.file), indent=1))
         else:
-            release(args.image, args.version, args.repo, args.output, args.bases, args.max_ratio, not args.no_gzip_wrap)
+            if not args.base_image and not args.repo:
+                raise SystemExit('fork_delta.py release: give --base-image (or the old --repo)')
+            release(args.image, args.version, args.repo, args.output, args.bases, args.max_ratio, not args.no_gzip_wrap,
+                    base_images=args.base_image)
     except DeltaError as error:
         raise SystemExit(f'fork_delta.py: {error}')
 

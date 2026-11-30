@@ -1,5 +1,11 @@
 # Installation
 
+> [!NOTE]
+> These steps install official Recall. For Bunni, download from
+> [Bunni's releases](https://github.com/ayyneya/recall-bnuy/releases/latest) and read [docs/BUNNI.md](BUNNI.md):
+> Bunni is not notarized, so its first launch needs **Open Anyway**, and the Homebrew commands below install Recall,
+> not Bunni. `brew uninstall --zap --cask recall` also removes the game that Bunni shares with Recall.
+
 1. [Download the latest release](https://github.com/AsherJN/recall/releases/latest) and open the DMG.
 2. Drag Recall into Applications and open it. Opened straight from the DMG,
    Recall offers to move itself to Applications.
