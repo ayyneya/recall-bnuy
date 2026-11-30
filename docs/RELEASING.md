@@ -27,8 +27,14 @@ Or with the menu, which does the same through `fork_ship.sh` and shows the run l
 
     scripts/bunni.py           # arrow keys and Enter
     scripts/bunni.py --demo    # every screen with pretend commands: nothing reaches GitHub or players
+    scripts/bunni.py --recall  # a design of the same menu for Recall itself, pretend only
 
-Animations stop while the window is in the background; `BUNNI_CALM=1` turns them off altogether.
+**Release notes** in the menu opens a published release's lines in English, 中文 and 한국어 and lets you
+change, add, remove or reorder them and set its heads-up line; you see what changes before typing `save`.
+The same from the command line: `scripts/fork_ship.sh note v1.6.7-bunni.6 --line "…" --line "…" --zh-line "…"`.
+
+Animations stop while the window is in the background; `BUNNI_CALM=1` turns them off altogether,
+`BUNNI_IMAGES=0` leaves out the app icon, `--no-mouse` leaves the mouse to the terminal.
 
 Or in a browser:
 

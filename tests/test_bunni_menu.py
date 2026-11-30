@@ -19,12 +19,23 @@ sys.argv = _argv
 ANSI = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;;[^\x1b]*\x1b\\')
 
 
-class Finished:
-    """Stands in for a fork_ship.sh command that already printed its lines."""
+PLAN = {'run': True, 'kind': 'small', 'real_version': '1.6.7-bunni.7', 'base': '1.6.7', 'prepare': True,
+        'reference': {'version': 'v1.6.7-bunni.6'}, 'bases': ['v1.6.7-bunni.5', 'v1.6.7-bunni.6'],
+        'quiet_since': 'v1.6.7-bunni.4', 'note': {'en': ['Fixed the theme editor']},
+        'commits': [f'abc{i:04d} Change number {i}' for i in range(9)], 'warnings': ['A warning to read']}
 
-    def __init__(self, args, answer, wake):
-        self.args, self.run_id, self.rc = args, None, 0
-        self.lines = [f'pretend output of {" ".join(args)}', 'Version   1.6.7-bunni.7']
+
+class Finished:
+    """Stands in for fork_ship.sh commands that already printed their lines."""
+
+    def __init__(self, commands, answer, wake):
+        if commands and isinstance(commands[0], str):
+            commands = [commands]
+        self.commands, self.args, self.run_id, self.rc = commands, commands[0] if commands else [], None, 0
+        self.lines = [f'pretend output of {" ".join(c)}' for c in commands] + ['Version   1.6.7-bunni.7']
+
+    def plan(self):
+        return PLAN
 
     def stop(self):
         pass
@@ -55,7 +66,7 @@ class DemoRun(unittest.TestCase):
             progress = bunni.run_progress(jobs)
             self.assertGreaterEqual(progress + 1e-9, last)
             last = progress
-        self.assertEqual(run, {'status': 'completed', 'conclusion': 'success'})
+        self.assertEqual((run['status'], run['conclusion']), ('completed', 'success'))
         self.assertAlmostEqual(last, 1.0)
 
     def test_fails_at_signing(self):
@@ -71,7 +82,7 @@ class Screens(unittest.TestCase):
         bunni.Job = Finished
         self.app = bunni.App()
         s = self.app.store
-        s.live, s.prepared, s.pulled, s.active, s.error = bunni.demo_releases()
+        s.live, s.prepared, s.pulled = bunni.demo_releases()
         s.active = {'id': 1, 'created_at': bunni.stamp(60)}
         s.loaded, s.branch = True, 'bnuy'
 
@@ -87,15 +98,29 @@ class Screens(unittest.TestCase):
         broken = bunni.Run(app, 'Release', ['small', 'oops'])
         broken.run_id = '0'
         broken.run, broken.jobs = bunni.demo_run(time.time() - 200, 'small', True)
+        notes = self.notes()
+        notes.lines['en'].append('A second line that is a good deal longer than the first one, to wrap')
+        notes.issue = 'Theme editor can close. Fix soon.'
         return [bunni.Menu(app), bunni.Kinds(app, True), bunni.Kinds(app, False),
-                bunni.Ask(app, 'The line players read', 'hint', print, lo=8, hi=120),
+                bunni.Edit(app, 'The line players read', 'hint', print, lo=8, hi=120, preview=True),
+                bunni.Edit(app, 'English line 1', 'hint', print, text='Fixed the theme editor ' * 4, lo=8, hi=120),
                 bunni.Options(app, 'small', 'Fixed it', False),
                 bunni.Review(app, 'small', 'Fixed it', False, True, False),
                 bunni.Review(app, 'recall', '', True, False, False), run, broken,
-                bunni.Output(app, 'Status & health', ['status'], ''),
+                bunni.Status(app), notes, bunni.SaveNotes(app, notes),
+                bunni.Output(app, 'Saving', [['note', 'x'], ['issue', '--clear']], ''),
                 bunni.Confirm(app, 'Take 1.6.7.6 back', 'pull', 'It stops being offered. ' * 6, ['pull'], ''),
                 bunni.Choose(app, 'Which one?', [('a', 'first'), ('b', 'second')], print),
                 bunni.Message(app, 'Nothing to let out', 'There is no prepared release right now.')]
+
+    def notes(self):
+        notes = bunni.Notes(self.app, self.app.store.live)
+        for _ in range(200):
+            if notes.loaded or notes.error:
+                break
+            time.sleep(0.01)
+        self.assertTrue(notes.loaded, notes.error)
+        return notes
 
     def test_every_screen_draws(self):
         for w, h in ((62, 22), (100, 32), (180, 50)):
@@ -107,7 +132,7 @@ class Screens(unittest.TestCase):
                     bunni.wipe(g, 0.1)
                     for y in range(h):
                         row = ANSI.sub('', g.row(y))
-                        self.assertEqual(len(row), w, f'{type(screen).__name__} row {y} at {w}x{h}')
+                        self.assertEqual(bunni.width(row), w, f'{type(screen).__name__} row {y} at {w}x{h}')
 
     def test_keys_move_through_a_release(self):
         app = self.app
@@ -119,7 +144,7 @@ class Screens(unittest.TestCase):
         app.handle('enter')
         self.assertIsInstance(app.stack[-1], bunni.Kinds)
         app.handle('enter')
-        self.assertIsInstance(app.stack[-1], bunni.Ask)
+        self.assertIsInstance(app.stack[-1], bunni.Edit)
         for ch in 'Fixed the theme editor':
             app.handle('text:' + ch)
         app.handle('enter')
@@ -137,6 +162,45 @@ class Screens(unittest.TestCase):
         run = app.stack[-1]
         self.assertIsInstance(run, bunni.Run)
         self.assertEqual(run.job.args, ['small', 'Fixed the theme editor', '--prepare'])
+
+    def test_editor_keeps_the_old_text(self):
+        edit = bunni.Edit(self.app, 'English line 1', '', print, text='Fixed the theme editor', lo=2, hi=120)
+        self.assertEqual(edit.text, 'Fixed the theme editor')
+        edit.key('home')
+        edit.key('word-right')
+        edit.key('text:X')
+        self.assertEqual(edit.text, 'Fixed Xthe theme editor')
+        edit.key('ctrl-k')
+        self.assertEqual(edit.text, 'Fixed X')
+
+    def test_notes_save_every_language(self):
+        notes = self.notes()
+        self.assertTrue(notes.lines['en'])
+        app = self.app
+        app.push(bunni.Menu(app))
+        app.push(notes)
+        notes.key('a')
+        edit = app.stack[-1]
+        self.assertIsInstance(edit, bunni.Edit)
+        for ch in 'Faster card':
+            edit.key('text:' + ch)
+        edit.key('enter')
+        self.assertIs(app.stack[-1], notes)
+        self.assertIn('Faster card', notes.lines['en'])
+        notes.key('tab')
+        notes.key('a')
+        for ch in '更快的卡片':
+            app.stack[-1].key('text:' + ch)
+        app.stack[-1].key('enter')
+        self.assertEqual(notes.lines['zh'], ['更快的卡片'])
+        notes.key('s')
+        save = app.stack[-1]
+        self.assertIsInstance(save, bunni.SaveNotes)
+        cmds = save.commands()
+        self.assertEqual(cmds[0][:2], ['note', 'v1.6.7-bunni.6'])
+        self.assertIn('--line', cmds[0])
+        self.assertIn('--zh-line', cmds[0])
+        self.assertIn('Faster card', cmds[0])
 
 
 if __name__ == '__main__':

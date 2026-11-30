@@ -108,6 +108,17 @@ class Ship(unittest.TestCase):
         self.assertIn('## 새로운 기능\n\n- 디스코드 카드 업데이트', written)
         self.assertIn('Installing games', written)  # Recall's section is kept
 
+    def test_note_with_every_line(self):
+        result = self.ship('note', 'v1.6.7-bunni.6', '--line', 'Discord card update', '--line', 'Fixed wrong numbers',
+                           '--zh-line', '更新了 Discord 卡片', '--ko-line', '디스코드 카드 업데이트')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        edits = self.changes()
+        self.assertEqual(edits[0][:3], ['release', 'edit', 'v1.6.7-bunni.6'])
+        written = Path(edits[0][edits[0].index('--notes-file') + 1]).read_text()
+        self.assertIn("## What's new\n\n- Discord card update\n- Fixed wrong numbers", written)
+        self.assertIn('- 更新了 Discord 卡片', written)
+        self.assertIn('## 새로운 기능\n\n- 디스코드 카드 업데이트', written)
+
     def test_known_issue_needs_a_new_page(self):
         result = self.ship('issue', 'The theme editor can close by itself.')
         self.assertEqual(result.returncode, 1)

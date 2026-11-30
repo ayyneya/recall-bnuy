@@ -10,6 +10,7 @@
 #   scripts/fork_ship.sh pull [tag]            take a release back; the one before is offered again
 #   scripts/fork_ship.sh unschedule [tag]      a timed release stays prepared, with no time
 #   scripts/fork_ship.sh note [tag] "line" [--ko "..."] [--zh "..."]   change the line of a published release
+#   scripts/fork_ship.sh note [tag] --line "..." --line "..." [--zh-line "..."] [--ko-line "..."]   all its lines
 #   scripts/fork_ship.sh issue "text" | issue --clear                  a known-issue line on the live release
 #   scripts/fork_ship.sh status
 #
@@ -29,7 +30,7 @@ verb=${1:-}
 [ -n "$verb" ] || { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 shift
 urgent=false prepare=false announce=false at='' heading='' ko='' zh='' clear=false
-words=()
+words=() lines=() zh_lines=() ko_lines=()
 while [ $# -gt 0 ]; do
     case $1 in
         --urgent) urgent=true; shift;;
@@ -40,6 +41,9 @@ while [ $# -gt 0 ]; do
         --heading) [ $# -ge 2 ] || stop "--heading needs a text."; heading=$2; shift 2;;
         --ko) [ $# -ge 2 ] || stop "--ko needs a line."; ko=$2; shift 2;;
         --zh) [ $# -ge 2 ] || stop "--zh needs a line."; zh=$2; shift 2;;
+        --line) [ $# -ge 2 ] || stop "--line needs a line."; lines+=("$2"); shift 2;;
+        --zh-line) [ $# -ge 2 ] || stop "--zh-line needs a line."; zh_lines+=("$2"); shift 2;;
+        --ko-line) [ $# -ge 2 ] || stop "--ko-line needs a line."; ko_lines+=("$2"); shift 2;;
         --*) stop "Unknown option $1.";;
         *) words+=("$1"); shift;;
     esac
@@ -213,6 +217,16 @@ case $verb in
         edit_page "$tag" --clear-promote-at
         say "$tag stays prepared, with no time. Promote it with: $0 promote $tag";;
     note)
+        if [ ${#lines[@]} -gt 0 ] || [ ${#zh_lines[@]} -gt 0 ] || [ ${#ko_lines[@]} -gt 0 ]; then
+            # Every line of the page at once (the menu's notes editor): --line for English, --zh-line, --ko-line.
+            tag=$(word 0); tag=${tag:-$(latest_tag)}
+            args=()
+            for l in ${lines[@]+"${lines[@]}"}; do args+=(--note "$l"); done
+            for l in ${zh_lines[@]+"${zh_lines[@]}"}; do args+=(--note-zh "$l"); done
+            for l in ${ko_lines[@]+"${ko_lines[@]}"}; do args+=(--note-ko "$l"); done
+            edit_page "$tag" "${args[@]}"
+            exit 0
+        fi
         if [ ${#words[@]} -ge 2 ]; then tag=${words[0]} line=${words[1]}; else tag=$(latest_tag) line=$(word 0); fi
         args=()
         [ -z "$line" ] || args+=(--note "$line")
