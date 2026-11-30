@@ -295,7 +295,7 @@ jobs:
           elif [ -n "$OUTCOME" ]; then
             echo "The merge was not clean and there is no repair."; exit 1
           fi
-          [ "$(git rev-parse refs/candidate 2>/dev/null || echo "$TRUSTED")" = "$candidate" ]
+          [ "$(git rev-parse -q --verify refs/candidate || echo "$TRUSTED")" = "$candidate" ]
           python3 -I scripts/fork_guard.py --trusted "$TRUSTED" --candidate "$candidate"
           mkdir -p "$RUNNER_TEMP/approved"
           if [ "$candidate" != "$TRUSTED" ]; then git bundle create "$RUNNER_TEMP/approved/approved.bundle" "$TRUSTED..$candidate"; fi
