@@ -28,7 +28,7 @@ jobs:
           git config --global user.email ci@example.com
           git config --global user.name ci
           for test in test_fork_notes test_fork_doctor test_fork_plan test_fork_release test_fork_patches test_fork_guard \
-            test_fork_verify test_fork_releases test_fork_ship test_fork_certificate; do python3 -I "tests/$test.py"; done
+            test_fork_verify test_fork_releases test_fork_ship test_fork_certificate test_bunni_menu; do python3 -I "tests/$test.py"; done
           python3 -I tests/update_trust_pins.py
           python3 -I tests/test_fork_delta.py
           shellcheck scripts/fork_ship.sh scripts/fork_certificate.sh scripts/fork_legacy_update.sh scripts/fork_mac_checks.sh

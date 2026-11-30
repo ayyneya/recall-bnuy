@@ -23,6 +23,13 @@ One command, from the repository folder:
 It checks that everything is pushed and that the tests passed, shows you the plan, and asks you to type
 `release`. Then it starts the build and waits. When it finishes it prints one line that says what was published.
 
+Or with the menu, which does the same through `fork_ship.sh` and shows the run live (nicest in Ghostty):
+
+    scripts/bunni.py           # arrow keys and Enter
+    scripts/bunni.py --demo    # every screen with pretend commands: nothing reaches GitHub or players
+
+Animations stop while the window is in the background; `BUNNI_CALM=1` turns them off altogether.
+
 Or in a browser:
 
 1. Open the repository on github.com and click **Actions**.
