@@ -46,6 +46,9 @@ group_1a() {
     else fail "M9 codesign -dvvv shows $signatures Authority lines. If this stays: ship 1A without the strip step."; fi
     if nm "$app/Contents/MacOS/Recall" 2>/dev/null | grep -q ' t '; then fail "M9 local symbols are still in the executable"
     else pass "M9 the executable is stripped of local symbols"; fi
+    # A downloaded image hands its quarantine flag to this copy, and Gatekeeper then stops the launch with its
+    # "Not Opened" dialog. Players clear that once with Open Anyway; this scratch copy passed the leaf pin above.
+    xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
     "$app/Contents/MacOS/Recall" >"$scratch/launch.log" 2>&1 &
     pid=$!
     sleep 15
