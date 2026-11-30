@@ -167,13 +167,20 @@ jobs:
           git fetch --no-tags "https://github.com/$UPSTREAM.git" "$commit"
           [ "$(git rev-parse FETCH_HEAD)" = "$commit" ]
           git diff "$(git merge-base HEAD "$commit")" "$commit" > "$RUNNER_TEMP/fork-upstream.diff"
+          mkdir -p "$RUNNER_TEMP/merge"
+          if git merge-base --is-ancestor "$commit" HEAD; then
+            # Bunni already has this Recall commit (a run started by hand on the current Recall): build bnuy as is.
+            echo "Bunni already contains Recall $tag."
+            echo "outcome=current" >> "$GITHUB_OUTPUT"
+            echo current > "$RUNNER_TEMP/merge/outcome"
+            exit 0
+          fi
           if git merge --no-edit -m "Merge Recall $tag" "$commit"; then
             if bash scripts/fork_check.sh > "$RUNNER_TEMP/fork-check.log" 2>&1; then outcome=clean; else outcome=check-failed; tail -200 "$RUNNER_TEMP/fork-check.log"; fi
           else
             outcome=conflict
           fi
           echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
-          mkdir -p "$RUNNER_TEMP/merge"
           if [ "$outcome" = clean ]; then
             git bundle create "$RUNNER_TEMP/merge/merged.bundle" "$TRUSTED..HEAD"
             git rev-parse HEAD > "$RUNNER_TEMP/merge/head"
@@ -292,7 +299,7 @@ jobs:
           elif [ -f "$RUNNER_TEMP/merge/merged.bundle" ]; then
             git fetch -q "$RUNNER_TEMP/merge/merged.bundle" "+HEAD:refs/candidate"
             candidate=$(cat "$RUNNER_TEMP/merge/head")
-          elif [ -n "$OUTCOME" ]; then
+          elif [ -n "$OUTCOME" ] && [ "$OUTCOME" != current ]; then
             echo "The merge was not clean and there is no repair."; exit 1
           fi
           [ "$(git rev-parse -q --verify refs/candidate || echo "$TRUSTED")" = "$candidate" ]
