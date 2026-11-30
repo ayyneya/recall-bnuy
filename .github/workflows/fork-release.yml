@@ -58,7 +58,7 @@ env:
   UPSTREAM: AsherJN/recall
   # Recall's Apple team, read once from Recall's image (codesign -dvv prints TeamIdentifier=). Empty: a Recall
   # follow-up fails before anything is built (scripts/fork_release.py).
-  UPSTREAM_TEAM: ''
+  UPSTREAM_TEAM: NC3HTYU4R5
 jobs:
   plan:
     runs-on: ubuntu-latest
