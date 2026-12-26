@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import tarfile
 
+import speech_helper
+
 ROOT = Path(__file__).resolve().parents[1]
 SOJU = '3a350b32bf906dd2a509b18c642a5a2676de022a'
 INPUTS = {
@@ -73,22 +75,31 @@ def extract(work, name, prefix=None):
 
 V1_PATCHES = {
     'wine-server-registry-save.patch': '8f89556d5daff60c75ae60720ae5125c68021abc244a95df5f6352468323a1a3',
-    'wine-ntdll-syscall-log.patch': '6954daf1e96013d2508920b2999b2532e135541838958d04bb0baccab25b78a1',
+    'wine-ntdll-syscall-log.patch': 'cfccacd98a617d3c048b7c917d9e63ce04d4600642198879880478ca58a609fc',
     'wine-win32u-display-log.patch': '80274025293382aef5d3042e11cea71e855a3768589b3ef6f57a9f9a3e026613',
-    'wine-winemac-activation.patch': '6689832868fcab1194c11b0ac8cf89e335c396fe06ba5f386f99147e279621e4',
-    'wine-audio-devices.patch': 'a75446af346c92362afb277cdc8d8a542629c02ad7d7512c7aaa60a42956d225',
+    'wine-winemac-activation.patch': 'c86c7c99707cbfba9adf9a8f34a1d9b896dd8ee0b4723a4a3184bee4a39325c5',
+    'wine-audio-devices.patch': 'e806c6a22b73032b964720252c1851f35bf42a39935fcdee8b52757d9acd667b',
     'wine-service-security.patch': '964f3162bc2272861e29f020fe88fded9f508587b9836ae1feebb638366a6d25',
+    'wine-winebus-xinput-any-pad.patch': '27ea571d0b9c3e1975adf48581265de1cbc4c81340cf8bdb4fed430cc6b32ecb',
+    'wine-xinput-hotplug-check.patch': '939546994c058c04dda412a12f7c4e8e3be9f42e1c0ce270884418d770ef78d6',
+    'wine-speech-status.patch': 'b4cc8e0235b3ab0b5281839f6980d782c21d45860c309f78b8fbff095e472cc5',
+    'wine-text-to-speech.patch': '31e32b40cb2adf1f96c832bff6ceda257fc886589f23992005cf430786073616',
 }
 
 
 def apply_once(source, patch):
-    result = subprocess.run(['git', 'apply', '--check', str(patch)], cwd=source,
-                            capture_output=True)
+    # As outside any repository: in an unpacked archive inside a repository's folder (a workspace
+    # under this project's runtime/), git skips every file of a patch and still reports success.
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(Path(source).parent))
+    result = subprocess.run(['git', 'apply', '--check', '-v', str(patch)], cwd=source, env=env,
+                            capture_output=True, text=True)
+    if 'Skipped patch' in result.stderr + result.stdout:
+        raise RuntimeError(f'git skipped the files of {patch} in {source}')
     if result.returncode == 0:
-        run(['git', 'apply', patch], cwd=source)
+        run(['git', 'apply', patch], cwd=source, env=env)
     else:
         reverse = subprocess.run(['git', 'apply', '--reverse', '--check', str(patch)],
-                                 cwd=source, capture_output=True)
+                                 cwd=source, env=env, capture_output=True)
         if reverse.returncode == 0:
             return
         # Some pinned Soju patches have overlapping hunk context rejected by
@@ -131,6 +142,10 @@ def build(work, tools, headers, jobs):
     # WINE_DISPLAY_LOG, WINEMAC_INPUT_STATS) stay off unless set. From 1.6, audio
     # devices connected or removed while a program runs reach it (wine-audio-devices), and
     # services keep their security descriptors (wine-service-security).
+    # From 1.7 (PR #89): third-party pads in Xbox 360 mode reach programs
+    # (wine-winebus-xinput-any-pad) and XInput notices a pad plugged in later
+    # (wine-xinput-hotplug-check). From 2.0 (REC-178) programs can speak with the Mac's
+    # voices (wine-text-to-speech); wine-speech-status is what Overwatch needs of Wine's sapi first.
     for name, expected in V1_PATCHES.items():
         p = ROOT / 'patches' / name
         if sha(p) != expected:
@@ -238,6 +253,9 @@ def build(work, tools, headers, jobs):
             env=env, stdout=log, stderr=subprocess.STDOUT)
     installed = work / 'install/usr/local'
     shutil.copytree(mono, installed / 'share/wine/mono/wine-mono-10.4.1', dirs_exist_ok=True)
+    # The program that speaks for Wine's voice engine, beside its Unix library.
+    speech_helper.build(wine, installed / 'lib/wine/x86_64-unix' / speech_helper.NAME, '26.0',
+                        '-ffile-prefix-map=' + str(work) + '=/build/overwatch-2-mac', env)
     record = {'inputs': {n: {'url': v[0], 'sha256': v[1]} for n,v in INPUTS.items()},
               'wine_patch_sha256': sha(patch), 'mouselook_patch_sha256': sha(mouselook),
               'soju_compatibility_patches': PATCHES,

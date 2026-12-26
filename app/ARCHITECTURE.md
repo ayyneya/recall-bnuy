@@ -306,7 +306,7 @@ tests stand one in with `OW2_SETUP_TEST_CHIP`) and reports `display_sync`. The s
 `not_launched`. A player's own line in Custom renderer settings still wins, and the editor lists
 Recall's line among Recall's settings.
 
-Settings › Advanced › Faster key response (`AppModel.fasterKeys`; PR #73 by Seglats, 1.6.4) is
+Settings › General › Mouse › Faster key response (`AppModel.fasterKeys`; PR #73 by Seglats, 1.6.4) is
 experimental and off by default. On, the app passes `launch --faster-keys 1` and the worker adds
 `WINEMAC_APPKIT_UPDATE_CYCLE=0` to Battle.net's environment, so the Mac driver turns off AppKit's
 display-synchronized event loop: keys stop waiting for the next display refresh (1 to 3 ms sooner at
@@ -415,7 +415,9 @@ and after each macOS update. Settings › Graphics › Game Mode (`AppModel.game
 on by default; 1.6's test builds had it off, REC-51, until REC-55; support's `gameMode`
 default from 1.1 is the same setting) passes `launch --game-mode 0` when off, and the game then runs as Wine's own
 loader (`lib/wine/x86_64-unix/wine`, whose embedded Info.plist names it
-`com.codeweavers.CrossOver.wineloader`, a cache it shares with CrossOver). The worker
+`com.codeweavers.CrossOver.wineloader`, a cache it shares with CrossOver). With it on, macOS
+can pause the keyboard and mouse for up to a second while FPS holds; Help › Troubleshooting ›
+"My controls stop for a moment, then catch up" says to turn it off. The worker
 passes the program the game runs as (`gameProgram`), and a second helper,
 `pipeline-warm`, compiles every learned pipeline into that program's cache
 (`MTLSetShaderCachePath`, 16 at a time in one process) once per program, macOS version

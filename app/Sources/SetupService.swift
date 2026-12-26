@@ -1,6 +1,8 @@
 import Foundation
 
 struct Release: Decodable {
+    /// The kind of engine the bundled archive holds (portable_engine.h): FEX, which needs no Rosetta.
+    static let engine="fex"
     let appVersion: String
     let runtimeVersion: String
     let runtimeArchive: String

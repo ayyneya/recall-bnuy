@@ -7,7 +7,9 @@ slots, and the devices winebus ignores and why (winedevice.exe:warn+hid). Builds
 tests/controllers/probe.c with the pinned LLVM-MinGW and makes the prefix
 (runtime/controllers/prefix) once. Each engine runs the probe twice: the first run starts
 Wine's services, the second reads what they created. --watch N then prints every XInput
-state change for N seconds: press buttons meanwhile.
+state change for N seconds: press buttons meanwhile. --debug adds Wine debug channels, e.g.
+winedevice.exe:trace+plugplay for the Xbox 360 bus (bus_xbox360.c: which USB interfaces it
+looked at, and why it left a pad alone or could not open it).
 
 Never touches the installed app or its environment. Wine does not run inside the command
 sandbox. Logs go to logs/controllers/.
@@ -43,17 +45,19 @@ def wine_env(engine, prefix, debug=DEBUG):
 
 def summary(log_text):
     """The lines that say what a game sees: controllers, XInput slots and winebus's decisions."""
-    keep = re.compile(r'^(hid |xinput )|ignoring (non-)?hidraw device|SDL|could not load|bus init returned')
+    keep = re.compile(r'^(hid |xinput )|ignoring (non-)?hidraw device|SDL|could not load|bus init returned'
+                      r'|[Xx]box|XBOX|xinput_interface|IOService')
     lines = []
     for line in log_text.splitlines():
         line = re.sub(r'^[0-9a-f]+:(warn|err):hid:', r'\1: ', line)
+        line = re.sub(r'^[0-9a-f]+:(trace|warn|err|fixme):plugplay:', r'\1: ', line)
         if keep.search(line) and 'UDEV' not in line and line not in lines:
             lines.append(line)
     return lines
 
 
-def probe(engine, probe_exe, settle, watch):
-    env = wine_env(engine, PREFIX)
+def probe(engine, probe_exe, settle, watch, debug=DEBUG):
+    env = wine_env(engine, PREFIX, debug)
     if not (PREFIX / 'system.reg').exists():
         PREFIX.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run([str(engine / 'bin/wine'), 'wineboot', '-i'], env=env, capture_output=True, check=True)
@@ -80,6 +84,7 @@ def main():
                         help='Runtime versions under runtime/phase-2/artifacts, or engine folders')
     parser.add_argument('--settle', type=float, default=4, help="Seconds for Wine's services to find the controllers")
     parser.add_argument('--watch', type=int, default=0, help='Print XInput state changes for this many seconds')
+    parser.add_argument('--debug', default='', help='More Wine debug channels, e.g. winedevice.exe:trace+plugplay')
     args = parser.parse_args()
     LOGS.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -87,7 +92,8 @@ def main():
     for name in args.engines:
         engine = Path(name) if '/' in name else ARTIFACTS / name
         print(f'== {engine.name}', flush=True)
-        first, second = probe(engine.resolve(), probe_exe, args.settle, args.watch)
+        first, second = probe(engine.resolve(), probe_exe, args.settle, args.watch,
+                              ','.join(filter(None, (DEBUG, args.debug))))
         (LOGS / f'probe-{engine.name}-{stamp}.log').write_text(first + '\n---\n' + second)
         print('\n'.join(summary(first + second)), flush=True)
 

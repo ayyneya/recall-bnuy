@@ -80,7 +80,7 @@ def build(output,workspace,runtime_archive,icon=None,identity=None,preview=False
     native=workspace/'dxmt-source/src/winemetal/unix'
     # Compile only the exact accepted pipeline source, not an arbitrary checkout. Checked before
     # anything is written, so a refused build leaves no partial bundle behind.
-    accepted={'pipeline_cache.c': '2aa5d8252ab7aef24aa37b8104e2c40b00cdd5e43e6807bfb6c5607b6781f0ce', 'pipeline_cache.h': '5e4558226c4e4144af5f199ffd435f6c94b04ff3c9f17714605eabc0abaea16f', 'pipeline_recipe.c': '47c3c7bbb4f9286c38de1316a7bc47300faad79dc0ae40be86292da93e889dc6', 'pipeline_recipe.h': '40f4193da8270d9f3f60b8306fa6f0680f3cf226e7e307625c7a795020f18af2'}
+    accepted={'pipeline_cache.c': 'bfcc6e0772d6574a9d2ca73d63aeab478c41b1c18f6df02997bdbbdf55de06de', 'pipeline_cache.h': '5e4558226c4e4144af5f199ffd435f6c94b04ff3c9f17714605eabc0abaea16f', 'pipeline_recipe.c': '47c3c7bbb4f9286c38de1316a7bc47300faad79dc0ae40be86292da93e889dc6', 'pipeline_recipe.h': '40f4193da8270d9f3f60b8306fa6f0680f3cf226e7e307625c7a795020f18af2'}
     sources=('pipeline_cache.c','pipeline_cache.h','pipeline_recipe.c','pipeline_recipe.h')
     for name in sources:
         if not (native/name).is_file() or sha(native/name)!=accepted[name]:
@@ -98,6 +98,22 @@ def build(output,workspace,runtime_archive,icon=None,identity=None,preview=False
     run('/usr/bin/clang','-ffile-prefix-map='+str(ROOT)+'=/ow2-source','-arch','x86_64','-mmacosx-version-min='+MINIMUM_MACOS,'-x','objective-c','-fblocks','-fobjc-arc','-DDXMT_PIPELINE_CACHE_OFFLINE_TOOL','-O2','-I',native,ROOT/'scripts/pipeline_prepare.m','-x','none',helpers/'libpipeline_prepare.dylib','-Wl,-rpath,@executable_path','-framework','Foundation','-framework','Metal','-o',helpers/'pipeline-prepare')
     # Warms the game app's own shader cache from the learned pipelines (portable_pipeline.swift).
     run('/usr/bin/clang','-ffile-prefix-map='+str(ROOT)+'=/ow2-source','-arch','x86_64','-mmacosx-version-min='+MINIMUM_MACOS,'-x','objective-c','-fblocks','-fno-objc-arc','-O2','-I',native,ROOT/'scripts/pipeline_warm.m','-x','none',helpers/'libpipeline_prepare.dylib','-Wl,-rpath,@executable_path','-framework','Foundation','-framework','Metal','-o',helpers/'pipeline-warm')
+    # Settings › General › Controller › Check (ControllerCheck.swift) runs this with the runtime's Wine.
+    mingw=ROOT/'runtime/toolchains/llvm-mingw-20251216-ucrt-macos-universal/bin/x86_64-w64-mingw32-clang'
+    if not mingw.exists():raise ValueError(f'The controller check needs the pinned LLVM-MinGW at {mingw.parent.parent}.')
+    run(mingw,'-ffile-prefix-map='+str(ROOT)+'=/ow2-source','-O2','-Wall',ROOT/'scripts/controller_check.c','-lxinput1_4','-o',resources/'controller_check.exe')
+    # Settings › Audio › Headphone surround › Settings…' live preview (SurroundSettings.swift,
+    # scripts/surround_preview.c, from SteamDriver): the fitted model with the player's settings, played
+    # natively; Save bakes the file Wine loads. Its head table (MIT KEMAR, licenses/MIT-KEMAR-HRTF.txt)
+    # goes in Resources/Surround; the test sound is made by the helper itself.
+    run('/usr/bin/clang','-ffile-prefix-map='+str(ROOT)+'=/ow2-source','-O2','-arch','arm64','-mmacosx-version-min='+MINIMUM_MACOS,'-I',ROOT/'scripts',
+        ROOT/'scripts/surround_preview.c','-framework','AudioToolbox','-o',helpers/'surround_preview')
+    (resources/'Surround').mkdir()
+    shutil.copy2(ROOT/'app/Resources/Surround/kemar.head',resources/'Surround/kemar.head')
+    # The fitted filters Wine plays unless the player saved their own (SurroundSettings.filters): Wine's
+    # driver has none built in. Baked by the preview from app/Resources/Surround/fitted.json.
+    fitted=[f'{knob}={value}' for knob,value in json.loads((ROOT/'app/Resources/Surround/fitted.json').read_text()).items()]
+    run(helpers/'surround_preview',resources/'Surround/kemar.head',*fitted,'--bake='+str(resources/'Surround/surround-fitted.sdsurr'))
     rosetta=helpers/'Rosetta Check.app/Contents';(rosetta/'MacOS').mkdir(parents=True)
     source=output.parent/'rosetta-check.c';source.write_text('int main(void) { return 0; }\n')
     run('/usr/bin/clang','-ffile-prefix-map='+str(ROOT)+'=/ow2-source','-arch','x86_64','-mmacosx-version-min='+MINIMUM_MACOS,source,'-o',rosetta/'MacOS/RosettaCheck')
@@ -134,14 +150,24 @@ def build(output,workspace,runtime_archive,icon=None,identity=None,preview=False
         run('/usr/bin/swift',ROOT/'scripts/app_icon.swift',ROOT/'app/Resources/Bunni/AppIcon.png',iconset)  # Bunni's pink icon
         run('/usr/bin/iconutil','-c','icns',iconset,'-o',resources/'AppIcon.icns')
     (output/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'org.overwatch2mac.launcher','CFBundleExecutable':APP_NAME,'CFBundleName':APP_NAME,'CFBundleDisplayName':APP_NAME,'CFBundlePackageType':'APPL','CFBundleShortVersionString':release['appVersion'],'CFBundleVersion':APP_BUILD,'CFBundleIconFile':'AppIcon','LSMinimumSystemVersion':MINIMUM_MACOS,'NSHighResolutionCapable':True,'LSMultipleInstancesProhibited':True,'NSPrincipalClass':'NSApplication','NSMicrophoneUsageDescription':MICROPHONE_USAGE,'NSHumanReadableCopyright':COPYRIGHT,'CFBundleDevelopmentRegion':'en','CFBundleLocalizations':languages}))
-    for binary in (helpers/'libpipeline_prepare.dylib',helpers/'pipeline-prepare',helpers/'pipeline-warm'):
+    for binary in (helpers/'libpipeline_prepare.dylib',helpers/'pipeline-prepare',helpers/'pipeline-warm',helpers/'surround_preview'):
         run('/usr/bin/strip','-S','-x',binary)
     if identity:
-        for binary in (helpers/'ow2-setup',helpers/'ow2-pipeline',helpers/'libpipeline_prepare.dylib',helpers/'pipeline-prepare',helpers/'pipeline-warm',rosetta.parent):
+        for binary in (helpers/'ow2-setup',helpers/'ow2-pipeline',helpers/'libpipeline_prepare.dylib',helpers/'pipeline-prepare',helpers/'pipeline-warm',helpers/'surround_preview',rosetta.parent):
             run('/usr/bin/codesign','--force','--options','runtime','--timestamp','--sign',identity,binary)
         with tempfile.TemporaryDirectory() as folder:
             entitlements=Path(folder)/'app.entitlements';entitlements.write_bytes(plistlib.dumps(ENTITLEMENTS))
             run('/usr/bin/codesign','--force','--options','runtime','--timestamp','--entitlements',entitlements,'--sign',identity,output)
+        run('/usr/bin/codesign','--verify','--deep','--strict',output)
+    else:
+        # A personal build (no --identity) still gets a whole-bundle ad hoc signature under the app's
+        # bundle identifier: the linker's own signature (identifier "Recall", Info.plist not bound, no
+        # sealed resources) is not a valid bundle signature, and macOS's privacy settings could never
+        # match it, so Input Monitoring stayed "Waiting for permission" however often it was allowed.
+        # An ad hoc signature changes with every build: allow the new build again after rebuilding.
+        for binary in (helpers/'ow2-setup',helpers/'ow2-pipeline',helpers/'libpipeline_prepare.dylib',helpers/'pipeline-prepare',helpers/'pipeline-warm',helpers/'surround_preview',rosetta.parent):
+            run('/usr/bin/codesign','--force','--sign','-',binary)
+        run('/usr/bin/codesign','--force','--sign','-','--identifier','org.overwatch2mac.launcher',output)
         run('/usr/bin/codesign','--verify','--deep','--strict',output)
     proof={'app_version':release['appVersion'],'app_build':APP_BUILD,'distribution':release['distribution'],'languages':languages,'candidate_contract_sha256':sha(resources/'candidate-parity-contract.json'),'runtime_sha256':sha(resources/release['runtimeArchive']),'pipeline_sources':{name:sha(native/name) for name in sources},'source_files':{str(p.relative_to(ROOT)):sha(p) for p in sorted((ROOT/'app').rglob('*')) if p.is_file()},'signed':bool(identity),'files':{str(p.relative_to(output)):sha(p) for p in output.rglob('*') if p.is_file()}}
     output.with_suffix('.build.json').write_text(json.dumps(proof,indent=2)+'\n')

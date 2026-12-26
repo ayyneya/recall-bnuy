@@ -11,6 +11,10 @@ mode 3 with a 1 ms margin, and shader variants prepared when the game creates
 its shaders. It preserves the saved game FPS limit. Diagnostic overlay presentation has
 a known focus-return failure and is not a supported player option.
 
+Where key-to-screen time goes, stage by stage, with what was measured and what was tried, is in
+[LATENCY.md](LATENCY.md). Why thread priorities are not a lever under Wine is in
+[THREAD_SCHEDULING.md](THREAD_SCHEDULING.md).
+
 Layout:
 
 - `app/` — the SwiftUI Mac app: setup wizard, launch, settings, support and
@@ -62,6 +66,11 @@ Python 3.10 or later.
    ```sh
    python3 scripts/build_native_app.py --output runtime/build/Recall.app --workspace runtime/dxmt
    ```
+
+   The controller check's small Windows program is built with LLVM-MinGW
+   (`runtime/toolchains/llvm-mingw-20251216-ucrt-macos-universal`, the release named in
+   [BUILDING.md](BUILDING.md)). Without it the build goes on and that one check says this copy has
+   none; everything else works.
 
 5. Quit the installed Recall, then open your build with
    `open runtime/build/Recall.app`. It uses the same data folder as the installed

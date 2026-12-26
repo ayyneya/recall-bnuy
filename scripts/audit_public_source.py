@@ -5,6 +5,7 @@ This is a source/metadata check, not proof of arbitrary text being secret-free.
 Binary release assets require a separate distribution audit.
 """
 import argparse
+import hashlib
 from pathlib import PurePosixPath
 import re
 import subprocess
@@ -40,8 +41,18 @@ IMAGE_SUFFIXES = ('.png', '.icns', '.jpg', '.jpeg', '.woff2', '.gif')
 IMAGE_LIMIT = 4 * 1024 * 1024
 
 
+# Headphone surround's head table (app/Resources/Surround/README.md): binary data, by its SHA-256.
+# The public repository's history also holds it at scripts/surround/ (PR #89's squash, a464847),
+# and the pre-push scan covers whole history, so that path stays listed.
+KEMAR_HEAD = {'5ec16ad52405189ad9b803bb26bf96be3bdd2384c39ff9052598d245dcf9cd75'}
+REVIEWED_DATA = {'app/Resources/Surround/kemar.head': KEMAR_HEAD, 'scripts/surround/kemar.head': KEMAR_HEAD}
+
+
 def is_image_asset(name, data):
-    """Reviewed artwork (and its fonts) under app/Resources is the only binary content allowed."""
+    """Reviewed artwork (and its fonts) under app/Resources, and the data files named above, are the only binary
+    content allowed."""
+    if name in REVIEWED_DATA:
+        return hashlib.sha256(data).hexdigest() in REVIEWED_DATA[name]
     return (name.startswith('app/Resources/') and name.lower().endswith(IMAGE_SUFFIXES)
             and len(data) <= IMAGE_LIMIT)
 

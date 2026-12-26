@@ -196,6 +196,23 @@ class DerivationChain(unittest.TestCase):
         self.assertEqual(derive_runtime.chain_original('d', 'lib/y.so', 'q'), 'y0')
         self.assertEqual(derive_runtime.chain_replacement('a', 'lib/y.so'), {})
 
+    def test_a_runtime_whose_folder_was_removed_is_looked_through_by_its_archive_record(self):
+        # Only the record beside c's archive is left: what it was derived from and which file it replaced.
+        shutil.rmtree(derive_runtime.ARTIFACTS / 'c')
+        (derive_runtime.ARTIFACTS / 'c.tar.json').write_text(json.dumps({'version': 'c', 'derived_from': 'b', 'replaced': ['lib/y.so']}))
+        self.assertEqual(derive_runtime.chain_original('d', 'lib/x.so', 'p'), 'x0')
+        self.assertEqual(derive_runtime.chain_replacement('d', 'lib/x.so'), {'patch': 'p'})
+        self.assertEqual(derive_runtime.chain_added('d', 'lib/x.so'), {})
+        # The file that derivation replaced needs the folder: how it was built is not in the record.
+        for ask in (lambda: derive_runtime.chain_original('d', 'lib/y.so', 'p'), lambda: derive_runtime.chain_replacement('d', 'lib/y.so'),
+                    lambda: derive_runtime.chain_added('d', 'lib/y.so')):
+            with self.assertRaisesRegex(ValueError, 'c holds the answer for lib/y.so'):
+                ask()
+        # A record that names another runtime is not taken for this one's.
+        (derive_runtime.ARTIFACTS / 'c.tar.json').write_text(json.dumps({'version': 'b', 'derived_from': 'b'}))
+        with self.assertRaisesRegex(ValueError, 'names a different version'):
+            derive_runtime.chain_original('d', 'lib/x.so', 'p')
+
 
 class Controllers(unittest.TestCase):
     """1.2: winebus built with SDL2 replaces the base's; the SDL2 library (packaged as the
@@ -277,6 +294,123 @@ class Controllers(unittest.TestCase):
             derive_runtime.package_dependency(linked)
 
 
+class XInputPads(unittest.TestCase):
+    """1.7 (PR #89): --native takes winebus built from its first patch after the SDL2 build of
+    unmodified sources, and the ten XInput DLLs for the first time, only all together."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='ow2-xinput-pads-')
+        self.addCleanup(temp.cleanup)
+        folder = Path(temp.name)
+        for name, value in (('ARTIFACTS', folder / 'artifacts'), ('NATIVE', folder / 'native'),
+                            ('CLEAN_DEPS', folder / 'clean-deps')):
+            self.addCleanup(setattr, derive_runtime, name, getattr(derive_runtime, name))
+            setattr(derive_runtime, name, value)
+        source = folder / 'probe.c'
+
+        def library(path, install_name, body, *rpaths):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(body)
+            subprocess.run(['/usr/bin/clang', '-arch', 'x86_64', '-mmacosx-version-min=26.0', '-dynamiclib', source,
+                            '-install_name', install_name, *[f'-Wl,-rpath,{r}' for r in rpaths], '-o', path], check=True)
+            return path
+        winebus_rpaths = ('@loader_path', '@loader_path/../..')
+        base = folder / 'artifacts/base'
+        library(base / derive_runtime.WINEBUS, '@rpath/winebus.so', 'int probe(void) { return 1; }\n', *winebus_rpaths)
+        (base / 'bin').mkdir(parents=True)
+        (base / 'bin/wine').write_text('wine')
+        self.dlls = derive_runtime.XINPUT_FILES
+        for relative in self.dlls.values():
+            (base / relative).parent.mkdir(parents=True, exist_ok=True)
+            (base / relative).write_bytes(b'MZ base ' + relative.encode())
+        files = {name: {'sha256': derive_runtime.sha(base / name)}
+                 for name in ('bin/wine', derive_runtime.WINEBUS, *self.dlls.values())}
+        (base / 'runtime.json').write_text(json.dumps({'version': 'base', 'minimum_macos': '15.0', 'files': files}))
+        write_archive(base)
+        (folder / 'artifacts/base.tar.json').write_text(json.dumps({'version': 'base', 'signed_native_components': 1,
+                                                                    'dependency_names': []}))
+        sdl2 = library(folder / 'clean-deps/lib/libSDL2-2.0.0.dylib', str(folder / 'clean-deps/lib/libSDL2-2.0.0.dylib'),
+                       'int probe(void) { return 2; }\n', str(folder / 'clean-deps/lib'))
+        (folder / 'clean-deps/licenses/sdl2').mkdir(parents=True)
+        (folder / 'clean-deps/licenses/sdl2/LICENSE.txt').write_text('zlib\n')
+        self.sdl2 = {'version': '2.32.10', 'library_sha256': derive_runtime.sha(sdl2), 'config_sha256': 'c'}
+        self.winebus = folder / 'native/winebus/current/winebus.so'
+        self.original = files[derive_runtime.WINEBUS]['sha256']
+        # 1.2: unmodified sources with SDL2, no patch.
+        library(self.winebus, '@rpath/winebus.so', 'int probe(void) { return 3; }\n', *winebus_rpaths)
+        self.record_winebus(patch=None)
+        derive_runtime.derive_controllers('base', 'sdl', '-')
+        # 1.7: the patched sources.
+        library(self.winebus, '@rpath/winebus.so', 'int probe(void) { return 4; }\n', *winebus_rpaths)
+        self.bus_patch, self.dll_patch = 'patches/wine-winemac-activation.patch', 'patches/wine-audio-devices.patch'
+        self.record_winebus(patch=self.bus_patch)
+        for component, relative in self.dlls.items():
+            built = folder / 'native' / component / 'current' / Path(relative).name
+            built.parent.mkdir(parents=True)
+            built.write_bytes(b'MZ built ' + relative.encode())
+            (built.parent / 'manifest.json').write_text(json.dumps(
+                {'component': component, 'sha256': derive_runtime.sha(built), 'base_sha256': files[relative]['sha256'],
+                 'patch': self.dll_patch, 'patch_sha256': derive_runtime.sha(derive_runtime.ROOT / self.dll_patch)}))
+        self.artifacts, self.native = folder / 'artifacts', folder / 'native'
+
+    def record_winebus(self, patch, **changes):
+        record = {'component': 'winebus', 'sha256': derive_runtime.sha(self.winebus), 'base_sha256': self.original,
+                  'sdl2': self.sdl2}
+        if patch:
+            record.update(patch=patch, patch_sha256=derive_runtime.sha(derive_runtime.ROOT / patch))
+        record.update(changes)
+        (self.winebus.parent / 'manifest.json').write_text(json.dumps(record))
+
+    def test_winebus_and_all_ten_dlls_are_replaced_and_nothing_else(self):
+        derive_runtime.derive_native('sdl', 'next', '-', ['winebus', *self.dlls])
+        manifest = check_archive(self.artifacts / 'next.tar.gz')
+        sdl, next_ = self.artifacts / 'sdl', self.artifacts / 'next'
+        replaced = manifest['derived_from']['replaced']
+        self.assertEqual(sorted(replaced), sorted([derive_runtime.WINEBUS, *self.dlls.values()]))
+        self.assertEqual((replaced[derive_runtime.WINEBUS]['patch'], replaced[derive_runtime.WINEBUS]['sdl2']),
+                         (self.bus_patch, self.sdl2))
+        for relative in self.dlls.values():
+            self.assertEqual((next_ / relative).read_bytes(), b'MZ built ' + relative.encode())
+        self.assertNotEqual((next_ / derive_runtime.WINEBUS).read_bytes(), (sdl / derive_runtime.WINEBUS).read_bytes())
+        self.assertEqual(file_minimum(next_ / derive_runtime.WINEBUS)[1], parse_macos('15.0'))
+        self.assertEqual((next_ / derive_runtime.SDL2_LIBRARY).read_bytes(), (sdl / derive_runtime.SDL2_LIBRARY).read_bytes())
+        self.assertNotIn('added', manifest['derived_from'])
+        # A later build of the same patch replaces them again.
+        for component, relative in self.dlls.items():
+            built = self.native / component / 'current' / Path(relative).name
+            built.write_bytes(b'MZ rebuilt ' + relative.encode())
+            record = json.loads((built.parent / 'manifest.json').read_text())
+            (built.parent / 'manifest.json').write_text(json.dumps(dict(record, sha256=derive_runtime.sha(built))))
+        derive_runtime.derive_native('next', 'again', '-', list(self.dlls))
+        self.assertEqual((self.artifacts / 'again' / self.dlls['xinput1_4']).read_bytes(),
+                         b'MZ rebuilt ' + self.dlls['xinput1_4'].encode())
+
+    def test_some_of_the_dlls_or_dlls_from_two_patches_are_refused(self):
+        with self.assertRaises(ValueError):
+            derive_runtime.derive_native('sdl', 'next', '-', ['xinput1_4'])
+        manifest = self.native / 'xinput1_4/current/manifest.json'
+        record = json.loads(manifest.read_text())
+        manifest.write_text(json.dumps(dict(record, patch=self.bus_patch,
+                                            patch_sha256=derive_runtime.sha(derive_runtime.ROOT / self.bus_patch))))
+        with self.assertRaises(ValueError):
+            derive_runtime.derive_native('sdl', 'next', '-', list(self.dlls))
+        self.assertFalse((self.artifacts / 'next').exists())
+
+    def test_winebus_without_the_runtimes_sdl2_or_from_another_base_is_refused(self):
+        with self.assertRaises(ValueError):  # no SDL2 build to follow
+            derive_runtime.derive_native('base', 'next', '-', ['winebus'])
+        self.record_winebus(self.bus_patch, sdl2=dict(self.sdl2, library_sha256='other'))
+        with self.assertRaises(ValueError):
+            derive_runtime.derive_native('sdl', 'next', '-', ['winebus'])
+        self.record_winebus(self.bus_patch, base_sha256='other')
+        with self.assertRaises(ValueError):
+            derive_runtime.derive_native('sdl', 'next', '-', ['winebus'])
+        self.record_winebus(self.bus_patch)
+        derive_runtime.derive_native('sdl', 'next', '-', ['winebus'])
+        self.record_winebus(self.dll_patch)  # then a build of another patch
+        with self.assertRaises(ValueError):
+            derive_runtime.derive_native('next', 'again', '-', ['winebus'])
+
+
 class Audio(unittest.TestCase):
     """1.6: mmdevapi.dll and winecoreaudio.so, built together from wine-audio-devices.patch,
     replace the base's; nothing else changes, and a second --audio derivation is refused."""
@@ -344,12 +478,12 @@ class Audio(unittest.TestCase):
         self.assertFalse((self.artifacts / 'next').exists())
 
 
-class Media(unittest.TestCase):
-    """1.6.4 (REC-53): build_wine_native.py media's five files, from wine-media-foundation.patch: three
-    replace the base's, winemacmf.dll and winemacmf.so are added (the library signed with its siblings'
-    rpaths); later builds of the patch replace all five."""
+class Group(unittest.TestCase):
+    """Files build_wine_native.py builds as one group: a base runtime without them, and a build of each."""
+    REPLACED, ADDED, PATCHES = {}, {}, {}  # PATCHES: a component's patch, or the group's under ''
+
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix='ow2-media-')
+        temp = tempfile.TemporaryDirectory(prefix='ow2-group-')
         self.addCleanup(temp.cleanup)
         folder = Path(temp.name)
         for name, value in (('ARTIFACTS', folder / 'artifacts'), ('NATIVE', folder / 'native')):
@@ -366,7 +500,7 @@ class Media(unittest.TestCase):
             return path
         base = folder / 'artifacts/base'
         library(base / derive_runtime.UNIX_LIBRARY_REFERENCE, 'winedmo.so')
-        for relative in derive_runtime.MEDIA_REPLACED.values():
+        for relative in self.REPLACED.values():
             (base / relative).parent.mkdir(parents=True, exist_ok=True)
             (base / relative).write_bytes(b'MZ base ' + relative.encode())
         (base / 'bin').mkdir(parents=True)
@@ -375,12 +509,16 @@ class Media(unittest.TestCase):
         (base / 'runtime.json').write_text(json.dumps({'version': 'base', 'minimum_macos': '15.0', 'files': files}))
         write_archive(base)
         (folder / 'artifacts/base.tar.json').write_text(json.dumps({'version': 'base', 'signed_native_components': 1}))
-        self.patch = 'patches/wine-media-foundation.patch'
         self.builds = {}
-        for component, relative in derive_runtime.MEDIA_FILES.items():
+        for component, relative in {**self.REPLACED, **self.ADDED}.items():
             built = folder / 'native' / component / 'current' / Path(relative).name
             if relative.endswith('.so'):
-                library(built, 'winemacmf.so')
+                library(built, built.name)
+            elif component == 'recall-speech':  # a Mac program, for Apple silicon in both engines
+                built.parent.mkdir(parents=True)
+                program = folder / 'program.c'
+                program.write_text('int main(void) { return 0; }\n')
+                subprocess.run(['/usr/bin/clang', '-arch', 'arm64', '-mmacosx-version-min=26.0', program, '-o', built], check=True)
             else:
                 built.parent.mkdir(parents=True)
                 built.write_bytes(b'MZ built ' + component.encode())
@@ -389,11 +527,19 @@ class Media(unittest.TestCase):
         self.artifacts = folder / 'artifacts'
 
     def record(self, component, base_sha256, patch=None):
-        patch = patch or self.patch
+        patch = patch or self.PATCHES.get(component, self.PATCHES[''])
         built = self.builds[component]
         (built.parent / 'manifest.json').write_text(json.dumps(
             {'component': component, 'sha256': derive_runtime.sha(built), 'base_sha256': base_sha256,
              'patch': patch, 'patch_sha256': derive_runtime.sha(derive_runtime.ROOT / patch)}))
+
+
+class Media(Group):
+    """1.6.4 (REC-53): build_wine_native.py media's five files, from wine-media-foundation.patch: three
+    replace the base's, winemacmf.dll and winemacmf.so are added (the library signed with its siblings'
+    rpaths); later builds of the patch replace all five."""
+    REPLACED, ADDED = derive_runtime.MEDIA_REPLACED, derive_runtime.MEDIA_ADDED
+    PATCHES = {'': 'patches/wine-media-foundation.patch'}
 
     def test_three_files_are_replaced_and_winemacmf_is_added(self):
         derive_runtime.derive_media('base', 'next', '-')
@@ -437,6 +583,52 @@ class Media(unittest.TestCase):
         self.record('mfreadwrite', '0' * 64)
         with self.assertRaises(ValueError):
             derive_runtime.derive_media('base', 'next', '-')
+
+
+class Speech(Group):
+    """2.0 (REC-178): build_wine_native.py speech's five files, from two patches: winmm.dll, sapi.dll and
+    msttsengine.dll replace the base's, msttsengine.so and the program that speaks for it are added."""
+    REPLACED, ADDED = derive_runtime.SPEECH_REPLACED, derive_runtime.SPEECH_ADDED
+    PATCHES = {'': 'patches/wine-text-to-speech.patch', 'winmm': 'patches/wine-speech-status.patch'}
+
+    def test_three_files_are_replaced_and_two_are_added(self):
+        derive_runtime.derive_speech('base', 'next', '-')
+        manifest = check_archive(self.artifacts / 'next.tar.gz')
+        next_ = self.artifacts / 'next'
+        self.assertEqual({relative: record['patch'] for relative, record in manifest['derived_from']['replaced'].items()},
+                         {'lib/wine/x86_64-windows/winmm.dll': 'patches/wine-speech-status.patch',
+                          'lib/wine/x86_64-windows/sapi.dll': 'patches/wine-text-to-speech.patch',
+                          'lib/wine/x86_64-windows/msttsengine.dll': 'patches/wine-text-to-speech.patch'})
+        self.assertEqual(sorted(manifest['derived_from']['added']),
+                         ['lib/wine/x86_64-unix/msttsengine.so', 'lib/wine/x86_64-unix/recall-speech'])
+        self.assertEqual((next_ / 'lib/wine/x86_64-windows/sapi.dll').read_bytes(), b'MZ built sapi')
+        for relative, architecture in ((derive_runtime.SPEECH_ADDED['msttsengine-unix'], 'x86_64'), (derive_runtime.SPEECH_ADDED['recall-speech'], 'arm64')):
+            added = next_ / relative
+            subprocess.run(['codesign', '--verify', '--strict', added], check=True)
+            self.assertIn('runtime', subprocess.run(['codesign', '-dv', added], capture_output=True, text=True).stderr.split('flags=')[1].split()[0])
+            self.assertEqual(subprocess.check_output(['lipo', '-archs', added], text=True).strip(), architecture)
+            self.assertEqual((file_minimum(added)[1], oct(added.stat().st_mode & 0o777)), (parse_macos('15.0'), '0o755'))
+        self.assertEqual(subprocess.run([next_ / derive_runtime.SPEECH_ADDED['recall-speech']]).returncode, 0)
+        with tarfile.open(self.artifacts / 'next.tar.gz') as tar:
+            self.assertEqual(oct(tar.getmember('lib/wine/x86_64-unix/recall-speech').mode & 0o777), '0o755')
+        proof = json.loads((self.artifacts / 'next.tar.json').read_text())
+        self.assertEqual((proof['signed_native_components'], sorted(proof['added'])), (3, sorted(derive_runtime.SPEECH_ADDED.values())))
+
+    def test_a_later_build_replaces_only_what_changed(self):
+        derive_runtime.derive_speech('base', 'next', '-')
+        self.builds['msttsengine'].write_bytes(b'MZ rebuilt msttsengine')
+        self.record('msttsengine', derive_runtime.sha(self.artifacts / 'base' / self.REPLACED['msttsengine']))
+        derive_runtime.derive_speech('next', 'again', '-')
+        again = check_archive(self.artifacts / 'again.tar.gz')
+        self.assertEqual(list(again['derived_from']['replaced']), [self.REPLACED['msttsengine']])
+        self.assertNotIn('added', again['derived_from'])
+
+    def test_a_build_of_an_older_patch_is_refused(self):
+        manifest = json.loads((self.builds['recall-speech'].parent / 'manifest.json').read_text())
+        (self.builds['recall-speech'].parent / 'manifest.json').write_text(json.dumps({**manifest, 'patch_sha256': '0' * 64}))
+        with self.assertRaisesRegex(ValueError, 'Rebuild recall-speech'):
+            derive_runtime.derive_speech('base', 'next', '-')
+        self.assertFalse((self.artifacts / 'next').exists())
 
 
 class Services(unittest.TestCase):
