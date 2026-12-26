@@ -58,6 +58,7 @@ struct SettingsSheet:View {
     @State private var checkController=false
     @State private var editHeadphoneOutputs=false
     @State private var editSurround=false
+    @State private var confirmEngine:EngineKind?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body:some View {
         VStack(spacing:16) {
@@ -123,6 +124,10 @@ struct SettingsSheet:View {
                 Button(L("Cancel"),role:.cancel) {}
                 Button(L("Turn On")) { if let next=confirmLogging { turnOnLogging(next) } }
             } message: { Text(L("Logging can lower your FPS while it’s on. {0} shows a reminder on its home screen until you turn it off.",Brand.name)) }
+            .alert(L("Switch to the {0} engine?",confirmEngine?.name ?? ""),isPresented:Binding(get:{ confirmEngine != nil },set:{ if !$0 { confirmEngine=nil } }),presenting:confirmEngine) { next in
+                Button(L("Cancel"),role:.cancel) {}
+                Button(L("Switch")) { model.switchEngine(to:next) }
+            } message: { _ in Text(L("It takes about a minute. Overwatch, your settings and your shaders stay as they are. Battle.net may ask you to sign in again.")) }
             .alert(L("Clear shader cache?"),isPresented:$confirmDeleteShaders) {
                 Button(L("Cancel"),role:.cancel) {}
                 Button(L("Clear"),role:.destructive,action:model.deleteShaders)
@@ -159,6 +164,7 @@ struct SettingsSheet:View {
             sound
             surround
         case .advanced:
+            engine
             troubleshooting
             logs
             advanced
@@ -472,7 +478,6 @@ struct SettingsSheet:View {
             VStack(alignment:.leading,spacing:6) {
                 SettingSwitch(title:L("MetalFX upscaling"),detail:L("Adds NVIDIA DLSS to Overwatch’s Video options. Recall runs it on Apple’s MetalFX."),
                               isOn:$model.metalFXUpscaling,disabled:model.running != nil) {
-                    Text(L("New")).font(LauncherStyle.font(12,.semibold)).foregroundStyle(LauncherStyle.accent)
                     Button { aboutUpscaling=true } label: {
                         Image(systemName:"info.circle").font(.system(size:14))
                     }.buttonStyle(.borderless).foregroundStyle(.secondary)
@@ -649,23 +654,80 @@ struct SettingsSheet:View {
             note(L("Speakers and headphones"),L("Overwatch plays through the sound output selected on your Mac. You can connect headphones or switch outputs at any time, even during a match."))
         }
     }
-    /// Headphone surround (AppModel.headphoneSurround, from SteamDriver), experimental and off by default.
-    /// While on, Outputs… (HeadphoneOutputsSheet) chooses which outputs are headphones, the only ones it
-    /// plays on, and Settings… (SurroundSettingsSheet) tunes the sound with a live preview. Like the
-    /// HUD, the switch changes while Battle.net is closed.
+    /// Surround sound (AppModel.speakerSetup). With Headphones (experimental, from SteamDriver), Outputs…
+    /// (HeadphoneOutputsSheet) chooses which outputs are headphones, the only ones it plays on, and
+    /// Settings… (SurroundSettingsSheet) tunes the sound with a live preview. Like the HUD, the choice
+    /// changes while Battle.net is closed.
     private var surround:some View {
-        LauncherPanel(inset:16) {
-            VStack(alignment:.leading,spacing:6) {
-                SettingSwitch(title:L("Headphone surround"),
-                              detail:L("Overwatch plays 7.1 sound, mixed for your headphones, so you can hear where sounds come from."),
-                              isOn:$model.headphoneSurround,disabled:model.running != nil) { ExperimentalLabel() }
-                if model.headphoneSurround {
+        let setup=model.speakerSetup
+        return LauncherPanel(inset:16) {
+            VStack(alignment:.leading,spacing:8) {
+                HStack(spacing:8) {
+                    Text(L("Surround sound")).font(LauncherStyle.font(14,.semibold))
+                    if setup == .headphones { ExperimentalLabel() }
+                }
+                Picker(L("Surround sound"),selection:$model.speakerSetup) {
+                    Text(L("Automatic")).tag(AppModel.SpeakerSetup.automatic)
+                    Text(L("Headphones")).tag(AppModel.SpeakerSetup.headphones)
+                    Text(L("Speakers")).tag(AppModel.SpeakerSetup.speakers)
+                    Text(L("Off")).tag(AppModel.SpeakerSetup.off)
+                }.pickerStyle(.segmented).labelsHidden().disabled(model.running != nil)
+                Text(setup == .automatic ? L("Follows your Mac: surround on speakers macOS knows as 5.1 or 7.1, stereo on everything else.")
+                     : setup == .headphones ? L("Overwatch plays 7.1 sound, mixed for your headphones, so you can hear where sounds come from.")
+                     : setup == .speakers ? L("For a real 5.1 or 7.1 speaker set that macOS doesn’t recognize.")
+                     : L("Overwatch always plays in stereo."))
+                    .font(LauncherStyle.font(12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                if setup == .headphones {
                     Divider().padding(.vertical,6)
                     action(L("Headphone outputs"),detail:L("Surround plays only on outputs marked as headphones."),button:L("Outputs…")) { editHeadphoneOutputs=true }
                     Divider().padding(.vertical,6)
                     action(L("Sound"),detail:L("Speaker positions, room and tone, heard live while you change them."),button:L("Settings…")) { editSurround=true }
                 }
                 if let running=model.running { closeFirst(running,several:false) }
+            }
+        }
+    }
+    /// Recall 2.0's engine choice (AppModel.switchEngine): FEX or Rosetta, switched after a confirmation while
+    /// Battle.net is closed. Hidden in a build whose release.json names only one engine.
+    @ViewBuilder private var engine:some View {
+        if model.release?.engine(.rosetta) != nil {
+            let current=model.engine
+            let working:Bool={ if case .working=model.engineSwitch { return true };return false }()
+            let locked=model.running != nil || model.busy || !model.clientInstalled
+            LauncherPanel(inset:16) {
+                VStack(alignment:.leading,spacing:8) {
+                    Text(L("Engine")).font(LauncherStyle.font(14,.semibold))
+                    HStack(spacing:4) {
+                        ForEach(EngineKind.allCases) { kind in
+                            MouseTile(title:kind.name,symbol:kind.symbol,recommended:kind == .fex,selected:current == kind) {
+                                if kind != current { confirmEngine=kind }
+                            }
+                        }
+                    }.padding(3).background(.primary.opacity(0.06),in:RoundedRectangle(cornerRadius:15,style:.continuous))
+                        .disabled(locked).opacity(locked && !working ? 0.6 : 1)
+                    switch model.engineSwitch {
+                    case .working(let next,let step,let part):
+                        VStack(alignment:.leading,spacing:6) {
+                            Text(sentences(L("Switching to {0}.",next.name),step == .installing ? L("Installing the engine.") : step == .checking ? L("Checking the engine.") : L("Getting Windows ready for it.")))
+                                .font(LauncherStyle.font(12,.medium)).fixedSize(horizontal:false,vertical:true)
+                            if let part { ProgressView(value:part).tint(LauncherStyle.accent) } else { ProgressView().controlSize(.small) }
+                        }
+                    case .needsRosetta:
+                        HStack(spacing:12) {
+                            Text(L("Rosetta isn’t installed on this Mac. Install it, then switch again.")).font(LauncherStyle.font(12,.medium)).fixedSize(horizontal:false,vertical:true)
+                            Spacer(minLength:8)
+                            Button(L("Install Rosetta"),action:model.installRosetta).buttonStyle(.bordered).buttonBorderShape(.capsule)
+                        }
+                    case .failed(let next):
+                        Text(sentences(L("Couldn’t switch to {0}.",next.name),L("Overwatch still runs on {0}. Nothing was changed.",current.name)))
+                            .font(LauncherStyle.font(12,.medium)).fixedSize(horizontal:false,vertical:true)
+                    case .idle:
+                        Text(current == .fex ? L("The default. An open-source translator that doesn’t need Rosetta.")
+                             : L("Apple’s translator, which earlier versions of {0} ran on. Use it if something isn’t right on FEX.",Brand.name))
+                            .font(LauncherStyle.font(12)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
+                    if let running=model.running { closeFirst(running,several:false) }
+                }
             }
         }
     }
@@ -801,7 +863,7 @@ struct SettingsSheet:View {
     }
 }
 /// A setting with its switch at the trailing edge, as in System Settings: title (and anything
-/// beside it, such as New) over an optional explanation.
+/// beside it, such as Experimental) over an optional explanation.
 struct SettingSwitch<Accessory:View>:View {
     let title:String
     var detail:String?=nil

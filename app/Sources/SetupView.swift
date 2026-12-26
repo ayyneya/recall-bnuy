@@ -443,7 +443,7 @@ struct SetupView: View {
     private func retry() {
         if ["run_from_installed_app","app_move_failed","app_name_taken"].contains(model.failure.code) { model.moveToApplications() }
         else if model.failure.code == "install_location_unavailable" { model.recheck() }
-        else if model.clientInstalled && model.state["prepared_runtime"] as? String != model.release?.runtimeVersion { model.setup() }
+        else if model.clientInstalled && !model.engineReady { model.setup() }
         else if model.clientInstalled { model.launch() }
         else if model.state["active_runtime"] != nil { model.setup() }
         else { model.check() }

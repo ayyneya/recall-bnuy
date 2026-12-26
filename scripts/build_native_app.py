@@ -52,31 +52,53 @@ def localize(resources):
         languages.append(source.stem)
     return languages
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def check_engine(kind,engine,archive):
+    """Refuse an engine archive release.json doesn't pin, or one the app couldn't use."""
+    # The app installs and launches only the engines release.json names, tested with this code. The
+    # messages say what to do, for contributors building from a public checkout (DEVELOPMENT.md).
+    if not archive.is_file():
+        raise ValueError(f"No {kind} engine archive at {archive}. Copy {engine['archive']} (engine {engine['version']}) "
+                         "there from Recall.app/Contents/Resources in the Recall release that matches this checkout. --runtime-archive names the default engine's; the other lies beside it.")
+    if (found:=sha(archive))!=engine['sha256']:
+        try:holds=f"engine {check_archive(archive)['version']}"
+        except Exception:holds='no engine this build can read'
+        raise ValueError(f"{archive} holds {holds} (SHA-256 {found}), but app/Resources/release.json pins engine "
+                         f"{engine['version']} (SHA-256 {engine['sha256']}). Use the {engine['archive']} from "
+                         'Recall.app/Contents/Resources in the Recall release that matches this checkout. To try your own engine '
+                         'in a personal build, set its archive, version and SHA-256 in release.json to match it; never ship that build.')
+    # The worker rejects any file its manifest does not list, so check before shipping.
+    manifest=check_archive(archive)
+    if manifest['version']!=engine['version']:
+        raise ValueError(f"{archive.name} says it is engine {manifest['version']}, but release.json pins {engine['version']}: "
+                         'set the version to the one in the archive\'s runtime.json.')
+    # portable_engine.h: an engine that doesn't say its kind is a rosetta engine.
+    if manifest.get('engine','rosetta')!=kind:raise ValueError(f"{archive.name} is not a {kind} engine.")
+    # Every engine binary must open on the app's minimum macOS (derive_runtime.py --minimum-macos re-stamps them).
+    # An engine stamped older (1.1's 15.0) is fine: the app is what refuses older macOS.
+    newest,declared=archive_minimum(archive)
+    if newest>parse_macos(MINIMUM_MACOS) or parse_macos(declared)>parse_macos(MINIMUM_MACOS):
+        raise ValueError(f'{archive.name} needs macOS {format_macos(newest)} (manifest: {declared}); the app supports {MINIMUM_MACOS}')
+def copy_licenses(archive,target):
+    """The notices of an engine, from the archive's unpacked folder beside it or the verified archive itself."""
+    unpacked=archive.with_suffix('').with_suffix('')
+    if (unpacked/'licenses').exists():shutil.copytree(unpacked/'licenses',target);return
+    with tarfile.open(archive) as tar:
+        for member in tar.getmembers():
+            if member.isfile() and member.name.startswith('licenses/') and '..' not in Path(member.name).parts:
+                path=target/Path(member.name).relative_to('licenses')
+                path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(tar.extractfile(member).read())
 def build(output,workspace,runtime_archive,icon=None,identity=None,preview=False):
     release=json.loads((ROOT/'app/Resources/release.json').read_text())
     # A preview build (never released) accepts --preview-state and the other preview arguments.
     if preview:release['distribution']='private-preview'
-    # The app installs and launches only the engine release.json names, tested with this code. The
-    # messages say what to do, for contributors building from a public checkout (DEVELOPMENT.md).
-    if not runtime_archive.is_file():
-        raise ValueError(f"No engine archive at {runtime_archive}. Copy {release['runtimeArchive']} (engine {release['runtimeVersion']}) "
-                         "there from Recall.app/Contents/Resources in the Recall release that matches this checkout, or pass its path with --runtime-archive.")
-    if (found:=sha(runtime_archive))!=release['runtimeSHA256']:
-        try:holds=f"engine {check_archive(runtime_archive)['version']}"
-        except Exception:holds='no engine this build can read'
-        raise ValueError(f"{runtime_archive} holds {holds} (SHA-256 {found}), but app/Resources/release.json pins engine "
-                         f"{release['runtimeVersion']} (SHA-256 {release['runtimeSHA256']}). Use the {release['runtimeArchive']} from "
-                         'Recall.app/Contents/Resources in the Recall release that matches this checkout. To try your own engine '
-                         'in a personal build, set runtimeArchive, runtimeVersion and runtimeSHA256 in release.json to match it; never ship that build.')
-    # The worker rejects any file its manifest does not list, so check before shipping.
-    if (version:=check_archive(runtime_archive)['version'])!=release['runtimeVersion']:
-        raise ValueError(f"{runtime_archive.name} says it is engine {version}, but release.json pins {release['runtimeVersion']}: "
-                         'set runtimeVersion to the version in the archive\'s runtime.json.')
-    # Every engine binary must open on the app's minimum macOS (derive_runtime.py --minimum-macos re-stamps them).
-    # An engine stamped older (1.1's 15.0) is fine: the app is what refuses older macOS.
-    newest,declared=archive_minimum(runtime_archive)
-    if newest>parse_macos(MINIMUM_MACOS) or parse_macos(declared)>parse_macos(MINIMUM_MACOS):
-        raise ValueError(f'The runtime needs macOS {format_macos(newest)} (manifest: {declared}); the app supports {MINIMUM_MACOS}')
+    engines=release.get('engines') or {'fex':{'version':release['runtimeVersion'],'archive':release['runtimeArchive'],'sha256':release['runtimeSHA256']}}
+    # The runtime fields (read by the release scripts) and the engine list must name the same default engine.
+    default=engines[release.get('defaultEngine','fex')]
+    if (default['version'],default['archive'],default['sha256'])!=(release['runtimeVersion'],release['runtimeArchive'],release['runtimeSHA256']):
+        raise ValueError("release.json's runtime fields and its default engine differ.")
+    # The default engine is --runtime-archive; the other lies beside it under its own name.
+    archives={kind:runtime_archive if engine is default else runtime_archive.with_name(engine['archive']) for kind,engine in engines.items()}
+    for kind,engine in engines.items():check_engine(kind,engine,archives[kind])
     native=workspace/'dxmt-source/src/winemetal/unix'
     # Compile only the exact accepted pipeline source, not an arbitrary checkout. Checked before
     # anything is written, so a refused build leaves no partial bundle behind.
@@ -118,20 +140,12 @@ def build(output,workspace,runtime_archive,icon=None,identity=None,preview=False
     source=output.parent/'rosetta-check.c';source.write_text('int main(void) { return 0; }\n')
     run('/usr/bin/clang','-ffile-prefix-map='+str(ROOT)+'=/ow2-source','-arch','x86_64','-mmacosx-version-min='+MINIMUM_MACOS,source,'-o',rosetta/'MacOS/RosettaCheck')
     (rosetta/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'org.overwatch2mac.rosetta-check','CFBundleExecutable':'RosettaCheck','CFBundleName':'Rosetta Check','CFBundlePackageType':'APPL','LSUIElement':True,'LSMinimumSystemVersion':MINIMUM_MACOS}))
-    run('/bin/cp','-c',runtime_archive,resources/release['runtimeArchive'])
+    for kind,engine in engines.items():run('/bin/cp','-c',archives[kind],resources/engine['archive'])
     (resources/'release.json').write_text(json.dumps(release,indent=2,ensure_ascii=False)+'\n')
     shutil.copy2(ROOT/'docs/candidate-parity-contract.json',resources/'candidate-parity-contract.json')
     # Notices from the actual reviewed runtime; kept readable without extraction.
-    runtime_dir=runtime_archive.with_suffix('').with_suffix('')
-    if (runtime_dir/'licenses').exists():shutil.copytree(runtime_dir/'licenses',resources/'Licenses')
-    else:
-        # No unpacked engine beside the archive (a contributor's copy from Recall.app): the same
-        # files from the verified archive itself.
-        with tarfile.open(runtime_archive) as archive:
-            for member in archive.getmembers():
-                if member.isfile() and member.name.startswith('licenses/') and '..' not in Path(member.name).parts:
-                    target=resources/'Licenses'/Path(member.name).relative_to('licenses')
-                    target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(archive.extractfile(member).read())
+    for kind,engine in engines.items():
+        copy_licenses(archives[kind],resources/'Licenses' if engine is default else resources/'Licenses'/f'{kind.capitalize()} engine')
     shutil.copy2(ROOT/'licenses/PROJECT-APACHE-2.0',resources/'PROJECT-LICENSE.txt')
     shutil.copy2(ROOT/'licenses/PROJECT-NOTICE',resources/'NOTICE.txt')
     shutil.copy2(ROOT/'licenses/GITHUB-MARK-NOTICE.txt',resources/'GITHUB-MARK-NOTICE.txt')
@@ -169,7 +183,7 @@ def build(output,workspace,runtime_archive,icon=None,identity=None,preview=False
             run('/usr/bin/codesign','--force','--sign','-',binary)
         run('/usr/bin/codesign','--force','--sign','-','--identifier','org.overwatch2mac.launcher',output)
         run('/usr/bin/codesign','--verify','--deep','--strict',output)
-    proof={'app_version':release['appVersion'],'app_build':APP_BUILD,'distribution':release['distribution'],'languages':languages,'candidate_contract_sha256':sha(resources/'candidate-parity-contract.json'),'runtime_sha256':sha(resources/release['runtimeArchive']),'pipeline_sources':{name:sha(native/name) for name in sources},'source_files':{str(p.relative_to(ROOT)):sha(p) for p in sorted((ROOT/'app').rglob('*')) if p.is_file()},'signed':bool(identity),'files':{str(p.relative_to(output)):sha(p) for p in output.rglob('*') if p.is_file()}}
+    proof={'app_version':release['appVersion'],'app_build':APP_BUILD,'distribution':release['distribution'],'languages':languages,'candidate_contract_sha256':sha(resources/'candidate-parity-contract.json'),'runtime_sha256':sha(resources/release['runtimeArchive']),'engines':{kind:sha(resources/engine['archive']) for kind,engine in engines.items()},'pipeline_sources':{name:sha(native/name) for name in sources},'source_files':{str(p.relative_to(ROOT)):sha(p) for p in sorted((ROOT/'app').rglob('*')) if p.is_file()},'signed':bool(identity),'files':{str(p.relative_to(output)):sha(p) for p in output.rglob('*') if p.is_file()}}
     output.with_suffix('.build.json').write_text(json.dumps(proof,indent=2)+'\n')
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--workspace',type=Path,default=ROOT/'runtime/phase-2');p.add_argument('--runtime-archive',type=Path,help="default: runtime/<release.json's runtimeArchive>, where DEVELOPMENT.md's quick start copies it");p.add_argument('--icon',type=Path);p.add_argument('--identity')

@@ -104,13 +104,15 @@ final class AppModel {
     var fasterKeys=UserDefaults.standard.bool(forKey:"fasterKeys") {
         didSet { UserDefaults.standard.set(fasterKeys,forKey:"fasterKeys") }
     }
-    /// Headphone surround (Settings › Audio, experimental; worker: launch --speaker-setup headphone-surround; from
-    /// SteamDriver, @Seglats): Wine's Core Audio driver offers a stereo output to Overwatch as 7.1
-    /// and renders every speaker for headphones with measured head responses
-    /// (patches/wine-coreaudio-headphone-surround.patch). Off by default. Like the HUD, Battle.net
-    /// carries it from when it opens.
-    var headphoneSurround=UserDefaults.standard.bool(forKey:"headphoneSurround") {
-        didSet { UserDefaults.standard.set(headphoneSurround,forKey:"headphoneSurround") }
+    /// Surround sound (Settings › Audio; worker: launch --speaker-setup): what Overwatch is told its speakers
+    /// are. Automatic follows macOS; Headphones (from SteamDriver, @Seglats) offers a stereo output as 7.1 and
+    /// renders it for headphones; Speakers is for a real 5.1 or 7.1 set macOS doesn't name; Off is always
+    /// stereo. Like the HUD, Battle.net carries it from when it opens. Builds before the choice had only a
+    /// switch for headphones, whose saved value still counts.
+    enum SpeakerSetup:String, CaseIterable { case automatic, headphones="headphone-surround", speakers="surround", off="stereo" }
+    var speakerSetup=SpeakerSetup(rawValue:UserDefaults.standard.string(forKey:"speakerSetup") ?? "")
+        ?? (UserDefaults.standard.bool(forKey:"headphoneSurround") ? .headphones : .automatic) {
+        didSet { UserDefaults.standard.set(speakerSetup.rawValue,forKey:"speakerSetup") }
     }
     /// Key combos (Settings › General, KeyOverridesSheet; worker: launch --shortcuts, from SteamDriver,
     /// @Seglats): macOS system shortcuts that go to Overwatch instead of macOS while it's in front, as
@@ -810,16 +812,17 @@ final class AppModel {
         guard InstallLocation.isAvailable(root) else { screen = .driveMissing;return }
         await discardRememberedPartCopy()
         try await refresh()
+        await restoreShortcuts()
         let updated=isNewVersion(existing:clientInstalled || state["onboarding_complete"] as? Bool == true)
         if !updated { markVersionSeen() }
-        if clientInstalled && state["active_runtime"] != nil && state["prepared_runtime"] as? String != release?.runtimeVersion {
+        if clientInstalled && state["active_runtime"] != nil && !engineReady {
             // A new app version brings new game components. The player chose
             // the update, so they install now; game data and sign-in are kept.
             updatingComponents=true
             defer { updatingComponents=false }
             try await setupSteps()
             if updated { markVersionSeen();sheet = .whatsNew }
-        } else if clientInstalled && state["prepared_runtime"] as? String == release?.runtimeVersion {
+        } else if clientInstalled && engineReady {
             screen = .ready
             if updated { markVersionSeen();sheet = .whatsNew;return }
             // A macOS update: the player chooses before Battle.net opens, even when it opens by itself.
@@ -1140,7 +1143,7 @@ final class AppModel {
     func check() {
         perform {
             self.screen = .checking
-            _ = try await self.service.run("preflight",["--engine",Release.engine])
+            _ = try await self.service.run("preflight",["--engine",self.engine.rawValue])
             try await self.refresh()
             self.screen = self.needsBattleNetChoice ? .battleNet : .readyToInstall
         }
@@ -1190,7 +1193,7 @@ final class AppModel {
     func setup() { perform { try await self.setupSteps() } }
     private func setupSteps() async throws {
         guard let release else { throw SetupFailure(code:"release_unavailable") }
-        _ = try await service.run("preflight",["--engine",Release.engine])
+        _ = try await service.run("preflight",["--engine",self.engine.rawValue])
         try await refresh()
         if !clientInstalled {
             // Battle.net installs as chosen on Choose your Battle.net; the worker keeps the
@@ -1205,12 +1208,17 @@ final class AppModel {
                 try await refresh()
             }
         }
+        // The engine the player is on, read by the refresh above.
+        guard let pinned=engineRelease else { throw SetupFailure(code:"release_unavailable") }
         screen = .preparing;canCancel=true
-        if state["active_runtime"] as? String != release.runtimeVersion {
-            _ = try await service.run("install-runtime",["--archive",resources.appendingPathComponent(release.runtimeArchive).path,"--sha256",release.runtimeSHA256,"--version",release.runtimeVersion],event:receive)
+        // The environment is prepared again whenever the engine in use changes, whatever it was last prepared
+        // for: an older app on the same data leaves its own engine in use and this one's name as prepared.
+        let replacing=state["active_runtime"] as? String != pinned.version
+        if replacing {
+            _ = try await service.run("install-runtime",["--archive",resources.appendingPathComponent(pinned.archive).path,"--sha256",pinned.sha256,"--version",pinned.version],event:receive)
         } else { _ = try await service.run("verify") }
         if paused { throw SetupFailure(code:"cancelled") }
-        if state["prepared_runtime"] as? String != release.runtimeVersion {
+        if replacing || state["prepared_runtime"] as? String != pinned.version {
             _ = try await service.run("prepare",event:receive)
         }
         if paused { throw SetupFailure(code:"cancelled") }
@@ -1278,14 +1286,14 @@ final class AppModel {
     /// installed it ends on the Play screen, as Settings' Repair does.
     func repairFromFailure() { perform { try await self.repairSteps(fromFailure:true) } }
     private func repairSteps(fromFailure:Bool) async throws {
-        guard let release else { throw SetupFailure(code:"release_unavailable") }
+        guard let pinned=engineRelease else { throw SetupFailure(code:"release_unavailable") }
         let processes=try await service.run("session").last?["processes"] as? [[String:Any]] ?? []
         guard processes.isEmpty else { throw SetupFailure(code:"close_game_before_maintenance") }
         sheet=nil;repairing=true;repairedThisSession=true;screen = .preparing
         defer { repairing=false }
         lastRepair=["from":fromFailure ? "failure_screen" : "settings","result":"running"]
         do {
-            _ = try await service.run("install-runtime",["--archive",resources.appendingPathComponent(release.runtimeArchive).path,"--sha256",release.runtimeSHA256,"--version",release.runtimeVersion,"--repair","1"],event:receive)
+            _ = try await service.run("install-runtime",["--archive",resources.appendingPathComponent(pinned.archive).path,"--sha256",pinned.sha256,"--version",pinned.version,"--repair","1"],event:receive)
             if fromFailure && !clientInstalled {
                 lastRepair["result"]="repaired";repairing=false
                 try await setupSteps()
@@ -1358,7 +1366,7 @@ final class AppModel {
         do {
             launchEvents=try await service.run("launch",(play ? ["--play","1"] : [])+["--metal-hud",metalHUD ? "1" : "0",
                 "--metalfx",metalFXUpscaling ? "1" : "0","--sharpening",metalFXSharpening.rawValue,"--game-mode",gameMode ? "1" : "0",
-                "--mouse",mouseInput.rawValue,"--faster-keys",fasterKeys ? "1" : "0","--speaker-setup",headphoneSurround ? "headphone-surround" : "automatic","--surround-filters",SurroundSettings.filters(root:root)?.path ?? "","--shortcuts",keyOverrides.joined(separator:",")] +
+                "--mouse",mouseInput.rawValue,"--faster-keys",fasterKeys ? "1" : "0","--speaker-setup",speakerSetup.rawValue,"--surround-filters",SurroundSettings.filters(root:root)?.path ?? "","--shortcuts",keyOverrides.joined(separator:",")] +
                 logging.launchArguments(custom:loggingCustom) +
                 (rendererLines.isEmpty ? [] : ["--renderer-custom",rendererLines.joined(separator:"\n")]),event:receive)
         } catch {
@@ -1459,7 +1467,9 @@ final class AppModel {
             defer { busy=false }
             do {
                 let sessions=try await service.run("session")
-                showSession(sessions.last?["processes"] as? [[String:Any]] ?? [])
+                let processes=sessions.last?["processes"] as? [[String:Any]] ?? []
+                showSession(processes)
+                if processes.isEmpty { await restoreShortcuts() }
                 // Battle.net may have installed the game meanwhile (the Korean card needs to know).
                 if !nexonBuild { try? await refresh() }
             } catch let error as SetupFailure where error.code == "install_location_unavailable" {
@@ -1540,6 +1550,65 @@ final class AppModel {
             // The resolution may have changed in Overwatch since Recall last looked.
             try? await refresh()
         }
+    }
+    /// The engine Overwatch runs on: the player's choice, which the worker keeps in state.json. An
+    /// installation from before 2.0 names none and gets the default.
+    var engine:EngineKind { EngineKind(rawValue:state["engine"] as? String ?? "").flatMap { release?.engine($0) == nil ? nil : $0 } ?? .fex }
+    /// This app's archive of that engine.
+    var engineRelease:Release.Engine? { release?.engine(engine) }
+    /// That engine is the one in use, and the Windows environment was prepared for it.
+    var engineReady:Bool {
+        guard let version=engineRelease?.version else { return false }
+        return state["active_runtime"] as? String == version && state["prepared_runtime"] as? String == version
+    }
+    enum EngineSwitch:Equatable {
+        /// The worker's steps, by its names (engine_switch_step).
+        enum Step:String { case checking, installing, updating, finishing }
+        case idle
+        /// `part`: how much of the engine is unpacked, while that step runs.
+        case working(to:EngineKind,step:Step,part:Double?)
+        case needsRosetta
+        case failed(to:EngineKind)
+    }
+    var engineSwitch=EngineSwitch.idle
+    /// Settings › Advanced › Engine (worker: switch-engine). The game, sign-in, settings and shaders are shared by
+    /// both engines and stay. If the new engine can't start, the worker puts the old one back; if that fails
+    /// too, setup prepares it again here, as it would when the app next opens.
+    func switchEngine(to next:EngineKind) {
+        guard next != engine,!busy,running == nil,let target=release?.engine(next) else { return }
+        guard !isPreview else { state["engine"]=next.rawValue;return }
+        busy=true;notice="";engineSwitch = .working(to:next,step:.checking,part:nil)
+        Task {
+            var failed:String?
+            do {
+                _ = try await service.run("switch-engine",["--to",next.rawValue,"--archive",resources.appendingPathComponent(target.archive).path,"--sha256",target.sha256,"--version",target.version]) { event in
+                    guard case .working(_,let step,_)=self.engineSwitch else { return }
+                    switch event["stage"] as? String {
+                    case "engine_switch_step": self.engineSwitch = .working(to:next,step:EngineSwitch.Step(rawValue:event["name"] as? String ?? "") ?? step,part:nil)
+                    case "engine_switch_progress":
+                        guard let done=(event["done_bytes"] as? NSNumber)?.doubleValue,let total=(event["total_bytes"] as? NSNumber)?.doubleValue,total > 0 else { return }
+                        self.engineSwitch = .working(to:next,step:step,part:min(1,done/total))
+                    default: break
+                    }
+                }
+            } catch { failed=(error as? SetupFailure)?.code ?? "unexpected_setup_error" }
+            try? await refresh()
+            busy=false
+            switch failed {
+            case nil: engineSwitch = .idle;loadShaderPack();measureShaderCache()
+            case "engine_requires_rosetta": engineSwitch = .needsRosetta
+            case "session_running": engineSwitch = .idle;checkRunning()
+            default:
+                if state["prepared_runtime"] as? String == state["active_runtime"] as? String { engineSwitch = .failed(to:next) }
+                else { engineSwitch = .idle;sheet=nil;setup() }
+            }
+        }
+    }
+    /// macOS keeps a shortcut given to Overwatch switched off if the game ends without handing it back (a
+    /// crash). The worker hands back those of every game that is gone.
+    private func restoreShortcuts() async {
+        guard !isPreview,!keyOverrides.isEmpty || FileManager.default.fileExists(atPath:root.appendingPathComponent("shortcuts-taken").path) else { return }
+        _ = try? await service.run("restore-shortcuts")
     }
     /// Settings: closes Battle.net so a setting it carries can change. The worker
     /// refuses while Overwatch runs.
@@ -1750,7 +1819,7 @@ final class AppModel {
         let fresh=loadChecked.map { Date().timeIntervalSince($0) < 15 } ?? false
         let otherApps:[String:Any]=["at_last_launch":launchLoad ?? "none","now":fresh ? macLoad.report as Any : "not_checked"]
         var data:[String:Any]=["schema":7,"discord_presence":discord.report,"game_mode":gameMode ? "on" : "off","custom_renderer":rendererCustomOn ? "on" : "off","display_sync":RendererSettings.displaySync(root:root),
-                                "mouse_input":mouseInput.rawValue,"mouse_rate":"all","faster_keys":fasterKeys ? "on" : "off","headphone_surround":headphoneSurround ? "on" : "off","key_overrides":keyOverrides.count,"input_monitoring":InputMonitoring.access.rawValue,
+                                "mouse_input":mouseInput.rawValue,"mouse_rate":"all","faster_keys":fasterKeys ? "on" : "off","speaker_setup":speakerSetup.rawValue,"engine":engine.rawValue,"key_overrides":keyOverrides.count,"input_monitoring":InputMonitoring.access.rawValue,
                                 "other_apps":otherApps,"logging":logs,"battlenet":battleNet,"app_language":AppLanguage.current,"default_browser":browser,"main_display":display,"app_version":release?.appVersion ?? "unknown","runtime_version":state["active_runtime"] as? String ?? "not_installed","macos":ProcessInfo.processInfo.operatingSystemVersionString,"memory_gib":ProcessInfo.processInfo.physicalMemory>>30,"architecture":"arm64","free_gib":freeBytes>>30,"game_installed":gameInstalled,"display_resolution":"\(resolution.width)x\(resolution.height)","metalfx_upscaling":metalFXUpscaling ? "on" : "off","metalfx_sharpening":metalFXSharpening.rawValue,"install_location":InstallLocation.isStandard(root) ? "default" : (InstallLocation.isInternal(root) ? "other_internal" : "external"),"recent_stages":lastEvents,"last_error":failure.reportCode,"shaders":ShaderRecord.read(root:root),"shader_memory":shaderMemory]
         if rendererCustomOn { data["custom_renderer_lines"]=rendererLines }
         data["security_software"]=securityCheck.report

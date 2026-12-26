@@ -77,24 +77,41 @@ class Engine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             cache = Path(folder)
             good = b'the engine'
-            pinned = hashlib.sha256(good).hexdigest()
-            target = cache/'runtime'
-            with mock.patch.object(fr, 'pinned_engine', return_value=pinned), \
+            other = b'the other engine'
+            pins = {'runtime.tar.gz': hashlib.sha256(good).hexdigest(), 'runtime-rosetta.tar.gz': hashlib.sha256(other).hexdigest()}
+            image = {'runtime.tar.gz': b'old', 'runtime-rosetta.tar.gz': other}
+            asked = []
+
+            def fetch(source, folder_out, names, team):
+                asked.append(list(names))
+                for name in names:
+                    (Path(folder_out)/name).write_bytes(image[name])
+            with mock.patch.object(fr, 'pinned_archives', return_value=pins), \
                     mock.patch.object(fr, 'ROOT', cache), \
-                    mock.patch.object(fr, 'engine_from_image', side_effect=lambda s, t, u: Path(t).write_bytes(b'old')):
+                    mock.patch.object(fr, 'engine_from_image', side_effect=fetch):
                 with self.assertRaises(fr.BuildError):
                     fr.engine(PLAN, cache/'c', None)
+                # One engine in the cache: only the other is fetched, checked and then cached too.
                 (cache/'c').mkdir(exist_ok=True)
-                (cache/'c'/f'engine-{pinned}.tar.gz').write_bytes(good)
+                (cache/'c'/f'engine-{pins["runtime.tar.gz"]}.tar.gz').write_bytes(good)
                 self.assertEqual(fr.engine(PLAN, cache/'c', None).read_bytes(), good)
-            self.assertTrue(target.exists())
+                self.assertEqual((cache/'runtime/runtime-rosetta.tar.gz').read_bytes(), other)
+                self.assertEqual(asked[1:], [['runtime-rosetta.tar.gz']])
+                fr.engine(PLAN, cache/'c', None)
+                self.assertEqual(len(asked), 2)
+
+    def test_release_json_pins_both_engines(self):
+        pins = fr.pinned_archives()
+        self.assertEqual(next(iter(pins)), 'runtime.tar.gz')
+        self.assertEqual(pins['runtime.tar.gz'], fr.pinned_engine())
+        self.assertIn('runtime-rosetta.tar.gz', pins)
 
     def test_recall_image_needs_the_team(self):
         source = dict(PLAN['engine_image'], kind='recall', repo='AsherJN/recall')
         with self.assertRaises(fr.BuildError):
-            fr.engine_from_image(source, '/nonexistent', '')
+            fr.engine_from_image(source, '/nonexistent', [], '')
         with self.assertRaises(fr.BuildError):
-            fr.engine_from_image(dict(source, sha256=None), '/nonexistent', 'ABCDE12345')
+            fr.engine_from_image(dict(source, sha256=None), '/nonexistent', [], 'ABCDE12345')
 
 
 

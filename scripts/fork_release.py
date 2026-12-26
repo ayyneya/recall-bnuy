@@ -75,6 +75,15 @@ def pinned_engine():
     return release['runtimeSHA256'].lower()
 
 
+def pinned_archives():
+    """{archive name: SHA-256} of every engine the app carries; the default one, runtime.tar.gz, comes first."""
+    release = json.loads((ROOT/'app/Resources/release.json').read_text())
+    archives = {release['runtimeArchive']: release['runtimeSHA256'].lower()}
+    for item in (release.get('engines') or {}).values():
+        archives[item['archive']] = item['sha256'].lower()
+    return archives
+
+
 # --- The engine -------------------------------------------------------------------------------------------------
 
 def attached(image):
@@ -84,8 +93,8 @@ def attached(image):
     return mount, lambda: run('hdiutil', 'detach', mount, '-force')
 
 
-def engine_from_image(source, target, upstream_team=None):
-    """9.4: download the image the plan names, check its digest, verify the app's signature, copy its engine."""
+def engine_from_image(source, folder_out, names, upstream_team=None):
+    """9.4: download the image the plan names, check its digest, verify the app's signature, copy its engines."""
     kind = source['kind']
     if not source.get('sha256') or not re.fullmatch(r'[0-9a-f]{64}', source['sha256']):
         raise BuildError(f'The plan has no SHA-256 for {source.get("asset")}, so the engine cannot be trusted.')
@@ -108,35 +117,47 @@ def engine_from_image(source, target, upstream_team=None):
                 app = mount/f'{NAME}.app'
                 requirement = FORK_REQUIREMENT
             run('codesign', '--verify', '--deep', '--strict', f'-R={requirement}', app)
-            shutil.copy2(app/'Contents/Resources/runtime.tar.gz', target)
+            for name in names:
+                if not (app/'Contents/Resources'/name).is_file():
+                    raise BuildError(f'{source["asset"]} has no {name}, which release.json pins.')
+                shutil.copy2(app/'Contents/Resources'/name, Path(folder_out)/name)
         finally:
             detach()
 
 
 def engine(plan, cache, upstream_team):
-    """The engine archive for this build, checked against release.json after every fetch, the cache included."""
-    pinned = pinned_engine()
-    target = ROOT/'runtime/runtime.tar.gz'
-    target.parent.mkdir(exist_ok=True)
-    cached = Path(cache)/f'engine-{pinned}.tar.gz' if cache else None
-    if cached and cached.exists() and sha256(cached) == pinned:
-        print(f'Engine from the cache ({pinned[:12]})', flush=True)
-        shutil.copy2(cached, target)
-    else:
-        engine_from_image(plan['engine_image'], target, upstream_team)
-        if cached:
-            cached.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(target, cached)
-    found = sha256(target)
-    if found != pinned:
-        raise BuildError(f'The engine from {plan["engine_image"]["asset"]} has SHA-256 {found}, but release.json pins '
-                         f'{pinned}. A fix, small or big release keeps the engine of the release before it; a new '
-                         'engine comes only with a Recall follow-up.')
-    return target
+    """The engine archives for this build, checked against release.json after every fetch, the cache included.
+    Returns the default one; the others lie beside it, where build_native_app.py looks."""
+    pins = pinned_archives()
+    folder = ROOT/'runtime'
+    folder.mkdir(exist_ok=True)
+
+    def cached(name):
+        return Path(cache)/f'engine-{pins[name]}.tar.gz' if cache else None
+
+    missing = []
+    for name in pins:
+        if cached(name) and cached(name).exists() and sha256(cached(name)) == pins[name]:
+            print(f'{name} from the cache ({pins[name][:12]})', flush=True)
+            shutil.copy2(cached(name), folder/name)
+        else:
+            missing.append(name)
+    if missing:
+        engine_from_image(plan['engine_image'], folder, missing, upstream_team)
+    for name in missing:
+        found = sha256(folder/name)
+        if found != pins[name]:
+            raise BuildError(f'{name} from {plan["engine_image"]["asset"]} has SHA-256 {found}, but release.json pins '
+                             f'{pins[name]}. A fix, small or big release keeps the engine of the release before it; a new '
+                             'engine comes only with a Recall follow-up.')
+        if cached(name):
+            cached(name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(folder/name, cached(name))
+    return folder/next(iter(pins))
 
 
-def fetch_upstream_engine(tag, target):
-    """A local build: the engine inside Recall's official image, checked against its published SHA-256."""
+def fetch_upstream_engine(tag, folder_out):
+    """A local build: the engines inside Recall's official image, checked against its published SHA-256."""
     with tempfile.TemporaryDirectory() as folder:
         run('gh', 'release', 'download', tag, '--repo', UPSTREAM, '--pattern', 'Recall-*', '--dir', folder)
         image = next(Path(folder).glob('*.dmg'))
@@ -144,7 +165,8 @@ def fetch_upstream_engine(tag, target):
             raise BuildError(f'{image.name} does not match its published SHA-256')
         mount, detach = attached(image)
         try:
-            shutil.copy2(mount/'Recall.app/Contents/Resources/runtime.tar.gz', target)
+            for name in pinned_archives():
+                shutil.copy2(mount/'Recall.app/Contents/Resources'/name, folder_out/name)
         finally:
             detach()
 
@@ -311,7 +333,7 @@ def local_build(args):
     archive = args.runtime_archive or ROOT/'runtime/runtime.tar.gz'
     if not args.runtime_archive:
         archive.parent.mkdir(exist_ok=True)
-        fetch_upstream_engine(args.tag, archive)
+        fetch_upstream_engine(args.tag, archive.parent)
     build_app(args.output, archive, args.version, {'BunniDeltaFormat': 1})
 
 
@@ -322,7 +344,7 @@ def main(argv=None):
     parser.add_argument('--upstream-team', help="Recall's Apple team identifier (default: $UPSTREAM_TEAM)")
     parser.add_argument('--tag', help="a local build: Recall's release, such as v1.6.3")
     parser.add_argument('--version', help='a local build: such as 1.6.7-bunni')
-    parser.add_argument('--runtime-archive', type=Path, help='a local build: use this engine instead of fetching it')
+    parser.add_argument('--runtime-archive', type=Path, help='a local build: use this engine, and the other beside it, instead of fetching them')
     parser.add_argument('--output', type=Path, default=ROOT/'runtime/build/fork')
     args = parser.parse_args(argv)
     try:

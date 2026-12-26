@@ -50,10 +50,7 @@ struct BunniThemeCard: View {
                 }
             }.accessibilityHidden(true)
             VStack(alignment:.leading,spacing:1) {
-                HStack(spacing:6) {
-                    Text(L("Theme colour")).font(LauncherStyle.font(14,.semibold))
-                    ThemeNewBadge()
-                }
+                Text(L("Theme colour")).font(LauncherStyle.font(14,.semibold))
                 Text(theme.summary).font(LauncherStyle.font(12)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength:8)
@@ -64,17 +61,6 @@ struct BunniThemeCard: View {
             Image(systemName:"chevron.down").font(.system(size:11,weight:.semibold)).foregroundStyle(.secondary)
                 .rotationEffect(.degrees(open ? 180 : 0)).accessibilityHidden(true)
         }.padding(.horizontal,14).padding(.vertical,11).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-    }
-}
-
-/// NEW beside the card's title: the theme's fill and its label, breathing once when a change lands.
-struct ThemeNewBadge: View {
-    var body:some View {
-        Text(L("NEW")).font(.system(size:9.5,weight:.heavy)).tracking(0.6).foregroundStyle(Bunni.onFill)
-            .padding(.horizontal,6).padding(.vertical,2)
-            .background(Bunni.fillStyle,in:RoundedRectangle(cornerRadius:6,style:.continuous))
-            .shadow(color:Bunni.depth > 0 ? Bunni.fillShadow : .clear,radius:4,y:2)
-            .bunniBreath(1)
     }
 }
 

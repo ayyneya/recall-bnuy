@@ -3,6 +3,19 @@
   "runtimeVersion": "fex-20261224.1",
   "runtimeArchive": "runtime.tar.gz",
   "runtimeSHA256": "1de8651ac7edd5596168d29e12c4180728708f9106399d3cd8d553998022a3fa",
+  "defaultEngine": "fex",
+  "engines": {
+    "fex": {
+      "version": "fex-20261224.1",
+      "archive": "runtime.tar.gz",
+      "sha256": "1de8651ac7edd5596168d29e12c4180728708f9106399d3cd8d553998022a3fa"
+    },
+    "rosetta": {
+      "version": "phase2-20261224.1",
+      "archive": "runtime-rosetta.tar.gz",
+      "sha256": "f222962bdfe357badace655158f7ba2d8c0846689a9451a1265061d321bd78ae"
+    }
+  },
   "installerURL": "https://downloader.battle.net/download/installer/win/1.0.66/Battle.net-Setup.exe",
   "installerSHA256": "de5d32d4ea5eed5a9e120027fb68b370976dbfecc8f2a8f91305977f0b87fcaf",
   "chinaInstallerURL": "https://downloader.battlenet.com.cn/download/installer/win/1.0.66/Battle.net-Setup-CN.exe",

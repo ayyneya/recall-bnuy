@@ -752,28 +752,29 @@ struct BunniDifferences: View {
 
 // MARK: What's New and the update
 
-/// What's New for Bunni: Bunni's own notes on a pink card, then Recall's (since the release Bunni was last based on) on
-/// a plain one, as About shows them: pink is Bunni's, plain is Recall's (owner, November 28).
+/// What's New for Bunni: Bunni's own notes on a pink card, then Recall's on a plain one, as About shows them: pink is
+/// Bunni's, plain is Recall's (owner, November 28). Each shows only in the release it belongs to (owner, December 26):
+/// Bunni's are that release's own note, which its build wrote into Info.plist (UpdateNotes, scripts/fork_release.py), so
+/// none can go stale here; Recall's show in the first Bunni on a new Recall, or when there is nothing else to show.
 struct BunniWhatsNew: View {
     @Environment(\.colorScheme) private var scheme
-    static var mine:[(symbol:String,title:String,detail:String)] { [
-        ("bubble.left.fill",L("Your Discord card"),L("Pick what friends see, line by line, in Settings.")),
-        ("square.and.pencil",L("Share codes"),L("Send your card to a friend as a short code.")),
-        ("person.2.fill",L("Beside {0}",Brand.name),L("{0} has its own permissions, so it can sit next to {1}. The game, shaders and sign-in are shared.",Brand.forkName,Brand.name)),
-        ("rectangle.grid.1x2",L("Notices in one row"),L("Apps that slow Overwatch, shader progress and memory share one line on the home screen.")),
-    ] }
+    static var mine:[String] {
+        let notes=Bundle.main.object(forInfoDictionaryKey:"UpdateNotes") as? [String:[String]] ?? [:]
+        return notes[AppLanguage.current] ?? notes["en"] ?? []
+    }
+    static var showsRecall:Bool { Bunni.version == Bunni.base || mine.isEmpty }
     /// Recall 2.0, in short.
     static var recall:[(symbol:String,title:String,detail:String)] { [
-        ("cpu",L("New engine"),L("Overwatch now runs on FEX and no longer needs Rosetta. The first start takes a little longer.")),
-        ("headphones",L("Headphone surround"),L("An experimental switch in Settings › Audio plays 7.1 sound mixed for your headphones.")),
+        ("cpu",L("New engine"),L("Overwatch now runs on FEX and doesn’t need Rosetta. You can switch back to Rosetta in Settings › Advanced.")),
+        ("headphones",L("Surround sound"),L("Choose it for headphones or speakers in Settings › Audio.")),
         ("command",L("Key combos"),L("Send macOS shortcuts such as ⌃ Space to Overwatch instead.")),
         ("gamecontroller",L("Controller"),L("Check that every button reaches Overwatch as itself.")),
     ] }
     var body:some View {
         ScrollView {
             VStack(spacing:14) {
-                BunniNotesPanel(raised:true,title:L("From {0}",Bunni.handle),items:Self.mine)
-                BunniNotesPanel(raised:false,title:L("From {0} {1}",Brand.name,Bunni.base),items:Self.recall)
+                if !Self.mine.isEmpty { BunniNotesPanel(raised:true,title:L("From {0}",Bunni.handle),items:Self.mine.map { ("",$0,$0) },bullets:true) }
+                if Self.showsRecall { BunniNotesPanel(raised:false,title:L("From {0} {1}",Brand.name,Bunni.base),items:Self.recall) }
             }.padding(24)
         }.scrollBounceBehavior(.basedOnSize).padding(-24).frame(maxHeight:.infinity)
     }

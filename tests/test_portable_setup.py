@@ -205,6 +205,20 @@ class NativeSetup(unittest.TestCase):
         self.assertEqual(state['active_runtime'],'v1');self.assertNotIn('prepared_runtime',state)
         self.assertFalse((self.root/'incoming-runtime').exists());self.assertFalse((self.root/'replaced-runtime').exists())
 
+    def test_a_change_of_engine_asks_for_preparation_again(self):
+        # An older app put its own engine (v1) in use and stopped before preparing: v2 is still named as prepared.
+        for version in ('v2','v1'):
+            archive,digest=self.archive(version);self.call('install-runtime','--archive',archive,'--sha256',digest,'--version',version)
+        state=json.loads((self.root/'state.json').read_text());state['prepared_runtime']='v2'
+        (self.root/'state.json').write_text(json.dumps(state))
+        archive,digest=self.archive('v2');self.call('install-runtime','--archive',archive,'--sha256',digest,'--version','v2')
+        state=self.call('status')[-1]['state']
+        self.assertEqual(state['active_runtime'],'v2');self.assertNotIn('prepared_runtime',state)
+        # The same engine again keeps its preparation.
+        state['prepared_runtime']='v2';(self.root/'state.json').write_text(json.dumps(state))
+        self.call('install-runtime','--archive',archive,'--sha256',digest,'--version','v2')
+        self.assertEqual(self.call('status')[-1]['state']['prepared_runtime'],'v2')
+
     def test_a_removed_file_stops_setup_until_repair_unpacks_it_again(self):
         # REC-94 (#75): security software quarantined one of the engine's Windows files. Checking
         # again, or installing the same version again (Try Again, a reinstalled app), fails the same

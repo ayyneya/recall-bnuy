@@ -1,8 +1,25 @@
 import Foundation
 
+/// Recall 2.0's two engines (portable_engine.h), by the worker's names. FEX, the default, needs no Rosetta.
+enum EngineKind:String, CaseIterable, Identifiable {
+    case fex, rosetta
+    var id:String { rawValue }
+    var name:String {
+        switch self {
+        case .fex: return "FEX"
+        case .rosetta: return "Rosetta"
+        }
+    }
+    var symbol:String {
+        switch self {
+        case .fex: return "cpu"
+        case .rosetta: return "arrow.left.arrow.right"
+        }
+    }
+}
 struct Release: Decodable {
-    /// The kind of engine the bundled archive holds (portable_engine.h): FEX, which needs no Rosetta.
-    static let engine="fex"
+    /// An engine archive in the app's Resources, as release.json pins it.
+    struct Engine: Decodable, Equatable { let version:String;let archive:String;let sha256:String }
     let appVersion: String
     let runtimeVersion: String
     let runtimeArchive: String
@@ -13,6 +30,11 @@ struct Release: Decodable {
     let chinaInstallerURL: String
     let chinaInstallerSHA256: String
     let distribution: String
+    /// Both engines, by kind. The runtime fields above name the default one, FEX.
+    var engines: [String:Engine]?=nil
+    func engine(_ kind:EngineKind)->Engine? {
+        engines?[kind.rawValue] ?? (kind == .fex ? Engine(version:runtimeVersion,archive:runtimeArchive,sha256:runtimeSHA256) : nil)
+    }
 }
 struct SetupFailure: Error {
     let code: String
@@ -41,13 +63,13 @@ struct SetupFailure: Error {
         case "cancelled": return L("Setup is paused. Continue when you’re ready; completed steps are saved.")
         case "apple_silicon_required": return L("This version requires a Mac with Apple Silicon (M1 or later).")
         case "macos_26_5_required": return L("Overwatch needs macOS 26.5 or later. Update macOS, then check again.")
-        case "rosetta_required": return L("Rosetta is needed to run the game. Choose Install Rosetta and follow Apple’s instructions.")
+        case "rosetta_required", "engine_requires_rosetta": return L("Rosetta is needed to run the game. Choose Install Rosetta and follow Apple’s instructions.")
         case "install_location_unavailable": return L("The drive with your installation isn’t connected. Connect it, then try again.")
         case "unsupported_volume_format": return L("This drive’s format isn’t supported. Choose a drive formatted as APFS or Mac OS Extended.")
         case "case_sensitive_volume": return L("This drive is case-sensitive, which Windows games don’t support. Choose another drive, or add a volume that isn’t case-sensitive in Disk Utility.")
         case "read_only_volume": return L("This location is read-only. Choose another location.")
         case "insufficient_disk_space": return L("There isn’t enough free storage to finish this step. Free at least 2.5 GB, then retry.")
-        case "close_game_before_maintenance", "close_game_before_setup", "environment_busy_retry", "environment_initialization_busy": return L("Close Overwatch and Battle.net, then retry. Your current session has been left running.")
+        case "session_running", "close_game_before_maintenance", "close_game_before_setup", "environment_busy_retry", "environment_initialization_busy": return L("Close Overwatch and Battle.net, then retry. Your current session has been left running.")
         case "setup_already_running", "app_worker_busy", "pipeline_cache_busy": return L("Another setup or launch is finishing. Wait a moment, then retry.")
         case "download_interrupted_retry_to_resume": return L("The download was interrupted. Check your connection and retry to resume.")
         case "download_hash_mismatch", "client_installer_hash_mismatch", "cached_download_hash_mismatch": return L("The download differs from the version this app expects. Retry once; if it happens again, check for a newer app release.")

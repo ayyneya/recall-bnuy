@@ -536,8 +536,12 @@ static void installRuntime(NSString *archivePath, NSString *expected, NSString *
     saveStage(@"installing_runtime");
     placeRuntime(archivePath,version,repair,nil);
     NSMutableDictionary *s=state();
+    // An older app on the same data (Recall 1.6.7) puts its own engine in use and leaves this one's name in
+    // prepared_runtime when it stops before preparing. The system files are then a mix, so any change of
+    // engine prepares the environment again.
+    NSString *previous=s[@"active_runtime"];
     useRuntime(s,version);
-    if(repair)[s removeObjectForKey:@"prepared_runtime"];
+    if(repair || ![previous isEqual:version])[s removeObjectForKey:@"prepared_runtime"];
     s[@"stage"]=@"runtime_ready";writeJSON(s,join(root,@"state.json"));
     pruneRuntimes(version,s[@"previous_runtime"]);
     event(@"runtime_ready",@{@"version":version,@"engine":s[@"engine"]});

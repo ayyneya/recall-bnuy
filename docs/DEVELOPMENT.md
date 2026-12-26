@@ -51,7 +51,7 @@ Python 3.10 or later.
 
    ```sh
    mkdir -p runtime
-   cp /Applications/Recall.app/Contents/Resources/runtime.tar.gz runtime/
+   cp /Applications/Recall.app/Contents/Resources/runtime*.tar.gz runtime/
    ```
 
 3. Fetch the shader preparation source once. This clones DXMT at its pinned
