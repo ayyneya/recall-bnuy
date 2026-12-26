@@ -175,7 +175,8 @@ jobs:
           echo "outcome=$outcome" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/merge"
           if [ "$outcome" = clean ]; then
-            git bundle create "$RUNNER_TEMP/merge/merged.bundle" "$TRUSTED..HEAD"
+            # No bundle when bnuy already holds this Recall release (merged there by hand): git makes no empty one.
+            if [ "$(git rev-parse HEAD)" != "$TRUSTED" ]; then git bundle create "$RUNNER_TEMP/merge/merged.bundle" "$TRUSTED..HEAD"; fi
             git rev-parse HEAD > "$RUNNER_TEMP/merge/head"
           else
             # For the repair: the tree as it stands, with .git, the check log and Recall's diff.
@@ -292,6 +293,8 @@ jobs:
           elif [ -f "$RUNNER_TEMP/merge/merged.bundle" ]; then
             git fetch -q "$RUNNER_TEMP/merge/merged.bundle" "+HEAD:refs/candidate"
             candidate=$(cat "$RUNNER_TEMP/merge/head")
+          elif [ "$OUTCOME" = clean ] && [ "$(cat "$RUNNER_TEMP/merge/head")" = "$TRUSTED" ]; then
+            echo "bnuy already holds this Recall release."
           elif [ -n "$OUTCOME" ]; then
             echo "The merge was not clean and there is no repair."; exit 1
           fi
@@ -475,7 +478,7 @@ jobs:
           # The certificate keeps the name it was made with: a new one would mean everyone reinstalls by hand.
           identity=$(security find-identity -p codesigning "$keychain" | awk '/RecallDiscord/ {print $2; exit}')
           sign=(codesign --force --timestamp=none --keychain "$keychain" --sign "$identity")
-          for item in ow2-setup ow2-pipeline libpipeline_prepare.dylib pipeline-prepare pipeline-warm "Rosetta Check.app"; do "${sign[@]}" "$app/Contents/Helpers/$item"; done
+          for item in ow2-setup ow2-pipeline libpipeline_prepare.dylib pipeline-prepare pipeline-warm surround_preview "Rosetta Check.app"; do "${sign[@]}" "$app/Contents/Helpers/$item"; done
           "${sign[@]}" --entitlements "$RUNNER_TEMP/out/app.entitlements" "$app"
           codesign --verify --deep --strict "$app"
       - name: Leaf pin
@@ -755,7 +758,7 @@ jobs:
           echo "live=$live" >> "$GITHUB_OUTPUT"
           if [ "$live" = true ] && [ "$KIND" = recall ]; then
             # Fast-forward only: if bnuy moved since, this fails and nothing is published.
-            git fetch -q "$RUNNER_TEMP/approved/approved.bundle" "+HEAD:refs/approved"
+            if [ -f "$RUNNER_TEMP/approved/approved.bundle" ]; then git fetch -q "$RUNNER_TEMP/approved/approved.bundle" "+HEAD:refs/approved"; fi
             git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" "$APPROVED:refs/heads/bnuy"
           fi
           if [ "$live" = true ]; then gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
