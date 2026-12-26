@@ -46,7 +46,7 @@ struct SetupFailure: Error {
         case "unsupported_volume_format": return L("This drive’s format isn’t supported. Choose a drive formatted as APFS or Mac OS Extended.")
         case "case_sensitive_volume": return L("This drive is case-sensitive, which Windows games don’t support. Choose another drive, or add a volume that isn’t case-sensitive in Disk Utility.")
         case "read_only_volume": return L("This location is read-only. Choose another location.")
-        case "insufficient_disk_space": return L("There isn’t enough free storage to finish this step. Free at least 6 GB, then retry.")
+        case "insufficient_disk_space": return L("There isn’t enough free storage to finish this step. Free at least 2.5 GB, then retry.")
         case "close_game_before_maintenance", "close_game_before_setup", "environment_busy_retry", "environment_initialization_busy": return L("Close Overwatch and Battle.net, then retry. Your current session has been left running.")
         case "setup_already_running", "app_worker_busy", "pipeline_cache_busy": return L("Another setup or launch is finishing. Wait a moment, then retry.")
         case "download_interrupted_retry_to_resume": return L("The download was interrupted. Check your connection and retry to resume.")

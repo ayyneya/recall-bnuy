@@ -127,7 +127,7 @@ struct SetupView: View {
                         requirement(L("Mac"), L("Apple Silicon · macOS 26.5 or later"))
                         requirement(L("Memory"), L("16 GB recommended"))
                         requirement(L("Storage"), L("85–95 GB free, on this Mac or an external SSD"))
-                        requirement(L("Also"), L("Blizzard account, internet and Rosetta"))
+                        requirement(L("Also"), L("Blizzard account and internet"))
                     }
                     Divider()
                     VStack(alignment:.leading,spacing:5) {

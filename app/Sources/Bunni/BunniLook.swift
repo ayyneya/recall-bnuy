@@ -762,13 +762,12 @@ struct BunniWhatsNew: View {
         ("person.2.fill",L("Beside {0}",Brand.name),L("{0} has its own permissions, so it can sit next to {1}. The game, shaders and sign-in are shared.",Brand.forkName,Brand.name)),
         ("rectangle.grid.1x2",L("Notices in one row"),L("Apps that slow Overwatch, shader progress and memory share one line on the home screen.")),
     ] }
-    /// Recall 1.6.4 to 1.6.7, in short (Bunni was last based on 1.6.3).
+    /// Recall 2.0, in short.
     static var recall:[(symbol:String,title:String,detail:String)] { [
-        ("arrow.down.circle",L("Installing games"),L("Fixed Battle.net freezing when you click Install on a game.")),
-        ("film",L("Highlights"),L("Highlights save as MP4 in Movies › Overwatch. The Highlights window names clips after their hero, trims them, and makes a copy small enough for Discord.")),
-        ("externaldrive",L("Move Overwatch"),L("Move Overwatch to another drive or folder from Settings › General, without downloading it again.")),
-        ("keyboard",L("Faster key response"),L("A new experimental switch in Settings › Advanced gets key presses to Overwatch 1 to 3 ms sooner.")),
-        ("wrench.and.screwdriver",L("More fixes"),L("Custom renderer settings, Repair Game Files, and fixed flickering effects such as Ana’s Sleep Dart and Sombra’s Hack.")),
+        ("cpu",L("New engine"),L("Overwatch now runs on FEX and no longer needs Rosetta. The first start takes a little longer.")),
+        ("headphones",L("Headphone surround"),L("An experimental switch in Settings › Audio plays 7.1 sound mixed for your headphones.")),
+        ("command",L("Key combos"),L("Send macOS shortcuts such as ⌃ Space to Overwatch instead.")),
+        ("gamecontroller",L("Controller"),L("Check that every button reaches Overwatch as itself.")),
     ] }
     var body:some View {
         ScrollView {

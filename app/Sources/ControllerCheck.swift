@@ -156,8 +156,8 @@ final class ControllerCheck {
         case "rate":
             guard parts.count == 2,let value=Int(parts[1]) else { return }
             recentRates=Array((recentRates+[value]).suffix(3));rate=recentRates.max()
-        case "state":
-            guard parts.count == 4,let buttons=UInt16(parts[1],radix:16),let lt=Int(parts[2]),let rt=Int(parts[3]) else { return }
+        case "state":   // buttons and triggers, then the sticks (controller_check.c), which the check leaves out
+            guard parts.count >= 4,let buttons=UInt16(parts[1],radix:16),let lt=Int(parts[2]),let rt=Int(parts[3]) else { return }
             press(buttons:buttons,lt:lt,rt:rt)
         default: break
         }

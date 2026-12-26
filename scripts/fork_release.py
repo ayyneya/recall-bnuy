@@ -43,6 +43,10 @@ FORK_REQUIREMENT = f'identifier "{IDENTIFIER}" and certificate leaf = H"{LEAF}"'
 # Raised by hand by a release that renames or removes a settings key, or changes a file in the data folder in a way
 # an older build cannot read (4.4). Rollback never crosses a change.
 DATA_VERSION = 1
+# The Windows compiler of Recall's controller check (build_native_app.py, docs/BUILDING.md), pinned.
+MINGW = 'llvm-mingw-20251216-ucrt-macos-universal'
+MINGW_URL = f'https://github.com/mstorsjo/llvm-mingw/releases/download/20251216/{MINGW}.tar.xz'
+MINGW_SHA256 = '38bb5e48ec3e0ce95fb901f4efff0bd6ffa966d1b32539a6510af816a959d160'
 HISTORY_LIMIT = 12
 LANGUAGES = {'en': 'en', 'ko': 'ko', 'zh': 'zh-Hans'}
 MACHO = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca', b'\xfe\xed\xfa\xcf',
@@ -243,12 +247,29 @@ def strip(app, symbols):
     return before, executable.stat().st_size
 
 
+def compiler():
+    """LLVM-MinGW in runtime/toolchains, downloaded once and checked against its pin."""
+    toolchains = ROOT/'runtime/toolchains'
+    if (toolchains/MINGW/'bin/x86_64-w64-mingw32-clang').exists():
+        return
+    toolchains.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=toolchains) as folder:
+        archive = Path(folder)/'llvm-mingw.tar.xz'
+        run('curl', '--fail', '--location', '--silent', '--show-error', '--retry', '3', '--output', archive, MINGW_URL)
+        found = sha256(archive)
+        if found != MINGW_SHA256:
+            raise BuildError(f'{MINGW}.tar.xz has SHA-256 {found}, not the pinned {MINGW_SHA256}.')
+        run('tar', '-xJf', archive, '-C', folder)
+        (Path(folder)/MINGW).rename(toolchains/MINGW)
+
+
 def build_app(output, runtime_archive, version, extra_info):
     sys.path.insert(0, str(ROOT/'scripts'))
     from build_native_app import ENTITLEMENTS
     workspace = ROOT/'runtime/dxmt'
     if not (workspace/'dxmt-source').exists():
         run(sys.executable, ROOT/'scripts/build_portable_dxmt.py', '--workspace', workspace, '--source-only')
+    compiler()
     shutil.rmtree(output, ignore_errors=True)
     output.mkdir(parents=True)
     run(sys.executable, ROOT/'scripts/build_native_app.py', '--output', output/'Recall.app', '--workspace', workspace,

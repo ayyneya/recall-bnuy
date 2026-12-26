@@ -169,7 +169,7 @@ extension HelpTopic {
                   note:L("{0} copies everything, checks the copy, then moves the earlier one to the Trash. Empty the Trash to free its space. If the move is interrupted, your game stays where it was. With the game on an external drive, keep the drive connected when you play.",Brand.name),
                   action:.settings(.general)),
         HelpTopic(id:"macs",symbol:"laptopcomputer",title:L("Which Macs can play?"),
-                  answer:L("Macs with Apple silicon on macOS 26.5 or later, with Rosetta. 16 GB of memory is recommended, and a new installation needs about 85–95 GB of storage.")),
+                  answer:L("Macs with Apple silicon on macOS 26.5 or later. 16 GB of memory is recommended, and a new installation needs about 85–95 GB of storage.")),
         HelpTopic(id:"uninstall",symbol:"trash",title:L("How do I uninstall?"),
                   answer:L("Choose **Settings › Uninstall {0}**. {0}, Battle.net and Overwatch move to the Trash; your Blizzard account isn’t affected.",Brand.name)),
     ]
