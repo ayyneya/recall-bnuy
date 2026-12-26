@@ -773,7 +773,7 @@ struct BunniWhatsNew: View {
     var body:some View {
         ScrollView {
             VStack(spacing:14) {
-                if !Self.mine.isEmpty { BunniNotesPanel(raised:true,title:L("From {0}",Bunni.handle),items:Self.mine.map { ("",$0,$0) },bullets:true) }
+                if !Self.mine.isEmpty { BunniNotesPanel(raised:true,title:L("From {0}",Bunni.handle),items:Self.mine.map { ("sparkles",$0,"") }) }
                 if Self.showsRecall { BunniNotesPanel(raised:false,title:L("From {0} {1}",Brand.name,Bunni.base),items:Self.recall) }
             }.padding(24)
         }.scrollBounceBehavior(.basedOnSize).padding(-24).frame(maxHeight:.infinity)
@@ -811,8 +811,8 @@ struct BunniNotesPanel: View {
                         Image(systemName:item.symbol).font(.system(size:raised ? 16 : 15,weight:.medium))
                             .foregroundStyle(raised ? Bunni.pink(scheme) : Bunni.secondary(scheme)).frame(width:20).padding(.top,1).accessibilityHidden(true)
                         VStack(alignment:.leading,spacing:2) {
-                            Text(item.title).font(LauncherStyle.font(raised ? 14 : 13,raised ? .semibold : .medium))
-                            Text(item.detail).font(LauncherStyle.font(raised ? 13 : 12.5)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            Text(item.title).font(LauncherStyle.font(raised ? 14 : 13,raised ? .semibold : .medium)).fixedSize(horizontal:false,vertical:true)
+                            if !item.detail.isEmpty { Text(item.detail).font(LauncherStyle.font(raised ? 13 : 12.5)).lineSpacing(2).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
                         }
                     }
                 }
