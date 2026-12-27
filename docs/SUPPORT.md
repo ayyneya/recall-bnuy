@@ -120,6 +120,7 @@ app shows a reminder on its home screen while it's on; turn it off when you're d
   Settings › Advanced › Network proxy detection, then open
   Battle.net again from the app.
 - <a id="id-korean-accounts"></a>**Overwatch closes as it starts on a Korean account (linked to Nexon).**
+  Update to Recall 2.1 or later: on 2.0's FEX engine it closed for every Korean account.
   Close Battle.net, choose Korea in Settings › General › Battle.net region, then
   play from the app. Recall adds the certificates the game checks when it starts and
   hands Nexon's anti-cheat a blank image when it takes a screenshot. It doesn't
