@@ -601,29 +601,23 @@ func details(_ card:Any??)->String? { ((card ?? nil) as? [String:Any])?["details
     }
 
     /// Discord's five updates in twenty seconds: a burst goes at once (spaced a little), the next waits for the window.
-    /// The order and the limit hold every time. A Mac that stalls (GitHub's) can also merge two of the updates or
-    /// read the burst late, so what an undisturbed run shows is looked for in up to five.
-    static func rate() { precondition((0..<5).contains { _ in burst() },"a burst at once, and the next after the window") }
-    /// Whether the burst went at once and nothing was merged.
-    static func burst()->Bool {
-        let server=FakeDiscord()
-        let client=DiscordIPC(applicationID:"1234",paths:[server.path],spacing:0.05,burst:3,window:1.5,retry:0.3)
+    /// Each is asked for only once the one before has arrived, so a Mac that stalls (GitHub's) can't merge two, and the
+    /// window is long enough that a stall isn't taken for a wait.
+    static func rate() {
+        let server=FakeDiscord(),window=4.0
+        let client=DiscordIPC(applicationID:"1234",paths:[server.path],spacing:0.05,burst:3,window:window,retry:0.3)
         client.set(["details":"0"])
         // Taken before the first card can go, so that what follows it is never measured too short.
         let start=Date()
         guard let fd=server.accept(),server.welcome(fd) != nil,server.card(fd) != nil else { preconditionFailure("no handshake") }
-        for n in 1...3 { client.set(["details":"\(n)"]);Thread.sleep(forTimeInterval:0.15) }
-        // The first of the burst went at the start; two more by 0.5 s; the next only once the window has passed it.
-        var seen:[String]=[],times:[TimeInterval]=[]
-        while seen.last != "3" {
-            guard let text=details(server.card(fd)) else { preconditionFailure("the last update never came: \(seen)") }
-            seen.append(text);times.append(Date().timeIntervalSince(start))
-        }
+        for n in 1...2 { client.set(["details":"\(n)"]);precondition(details(server.card(fd,10000)) == "\(n)","update \(n) of the burst") }
+        let burst=Date().timeIntervalSince(start)
+        precondition(burst < window,"the burst goes at once, not after the window: \(burst)")
+        client.set(["details":"3"])
+        precondition(details(server.card(fd,10000)) == "3","the last update is sent")
+        let last=Date().timeIntervalSince(start)
+        precondition(last > window-0.1,"the fourth update in a window waits for it: \(last)")
         client.stop()
-        precondition(seen == seen.sorted() && Set(seen).count == seen.count,"in order, each once: \(seen)")
-        guard seen == ["1","2","3"] else { return false }
-        precondition(times[2] > 1.4,"the fourth update in a window waits for it")
-        return times[1] < 1
     }
 
     /// A player pressing the Settings control over and over: Discord gets no more than its allowance, and what it
