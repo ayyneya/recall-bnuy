@@ -30,7 +30,9 @@ class DiscordSuites(unittest.TestCase):
         sources = EVERYTHING if SUITES[name] is None else [str(next(SOURCES.rglob(f'{file}.swift'))) for file in SUITES[name]]
         with tempfile.TemporaryDirectory() as scratch:
             binary = Path(scratch)/name
-            built = subprocess.run(SWIFTC+sources+[str(ROOT/'tests'/f'{name}.swift'), '-o', str(binary)], capture_output=True, text=True)
+            # A failed check says its line only without optimization, and this one talks to a socket against the clock.
+            plain = ['-Onone'] if name == 'DiscordPresenceTests' else []
+            built = subprocess.run(SWIFTC+plain+sources+[str(ROOT/'tests'/f'{name}.swift'), '-o', str(binary)], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
             ran = subprocess.run([str(binary)], cwd=ROOT, capture_output=True, text=True, timeout=600)
             self.assertEqual(ran.returncode, 0, (ran.stdout+ran.stderr)[-4000:])
