@@ -127,7 +127,9 @@ def engine_from_image(source, folder_out, names, upstream_team=None):
 
 def engine(plan, cache, upstream_team):
     """The engine archives for this build, checked against release.json after every fetch, the cache included.
-    Returns the default one; the others lie beside it, where build_native_app.py looks."""
+    Returns the default one; the others lie beside it, where build_native_app.py looks.
+    A Recall follow-up always takes them from Recall's image: its source doesn't name its engines (release.json there
+    is an old one), so with the cache a follow-up whose pins nobody updated would ship the engines of the release before."""
     pins = pinned_archives()
     folder = ROOT/'runtime'
     folder.mkdir(exist_ok=True)
@@ -137,7 +139,7 @@ def engine(plan, cache, upstream_team):
 
     missing = []
     for name in pins:
-        if cached(name) and cached(name).exists() and sha256(cached(name)) == pins[name]:
+        if plan['engine_image']['kind'] != 'recall' and cached(name) and cached(name).exists() and sha256(cached(name)) == pins[name]:
             print(f'{name} from the cache ({pins[name][:12]})', flush=True)
             shutil.copy2(cached(name), folder/name)
         else:
@@ -149,7 +151,7 @@ def engine(plan, cache, upstream_team):
         if found != pins[name]:
             raise BuildError(f'{name} from {plan["engine_image"]["asset"]} has SHA-256 {found}, but release.json pins '
                              f'{pins[name]}. A fix, small or big release keeps the engine of the release before it; a new '
-                             'engine comes only with a Recall follow-up.')
+                             'engine comes only with a Recall follow-up, after app/Resources/release.json names it.')
         if cached(name):
             cached(name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(folder/name, cached(name))

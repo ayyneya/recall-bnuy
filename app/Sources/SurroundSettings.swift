@@ -178,7 +178,10 @@ enum SurroundKnobs {
     }
     func replay() { time=0;send("seek 0");send("play");phase = .playing }
     func seek(to seconds:Double) { time=max(0,min(seconds,length));send(String(format:"seek %.2f",time)) }
-    func playFile(_ url:URL) { send("pause");phase = .ready;fileName=url.lastPathComponent;fileChannels=nil;send("file \(url.path)") }
+    func playFile(_ url:URL) {
+        guard !url.path.contains(where:\.isNewline) else { notice=L("The live preview couldn’t do that: {0}","cannot_open");return }
+        send("pause");phase = .ready;fileName=url.lastPathComponent;fileChannels=nil;send("file \(url.path)")
+    }
     func backToTest() { send("pause");phase = .ready;fileName=nil;fileChannels=nil;send("test") }
 
     /// A slider moved: heard after a short pause in the movement (each change fades the sound briefly).

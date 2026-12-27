@@ -763,8 +763,15 @@ struct BunniWhatsNew: View {
         return notes[AppLanguage.current] ?? notes["en"] ?? []
     }
     static var showsRecall:Bool { Bunni.version == Bunni.base || mine.isEmpty }
+    /// Recall 2.1, in short.
+    static var recall:[(symbol:String,title:String,detail:String)] { WhatsNew.items }
+    /// The update came from before Recall 2.0, on any later release: its news is new to this player too.
+    static var showsTwo:Bool {
+        guard let before=UserDefaults.standard.string(forKey:"versionBeforeUpdate") else { return false }
+        return UpdateCheck.isNewer("2.0.0",than:UpdateCheck.number(before))
+    }
     /// Recall 2.0, in short.
-    static var recall:[(symbol:String,title:String,detail:String)] { [
+    static var two:[(symbol:String,title:String,detail:String)] { [
         ("cpu",L("New engine"),L("Overwatch now runs on FEX and doesn’t need Rosetta. You can switch back to Rosetta in Settings › Advanced.")),
         ("headphones",L("Surround sound"),L("Choose it for headphones or speakers in Settings › Audio.")),
         ("command",L("Key combos"),L("Send macOS shortcuts such as ⌃ Space to Overwatch instead.")),
@@ -775,6 +782,7 @@ struct BunniWhatsNew: View {
             VStack(spacing:14) {
                 if !Self.mine.isEmpty { BunniNotesPanel(raised:true,title:L("From {0}",Bunni.handle),items:Self.mine.map { ("sparkles",$0,"") }) }
                 if Self.showsRecall { BunniNotesPanel(raised:false,title:L("From {0} {1}",Brand.name,Bunni.base),items:Self.recall) }
+                if Self.showsTwo { BunniNotesPanel(raised:false,title:L("From {0} {1}",Brand.name,"2.0"),items:Self.two) }
             }.padding(24)
         }.scrollBounceBehavior(.basedOnSize).padding(-24).frame(maxHeight:.infinity)
     }

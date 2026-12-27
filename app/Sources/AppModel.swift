@@ -841,7 +841,12 @@ final class AppModel {
         let previous=UserDefaults.standard.string(forKey:"lastLaunchedVersion")
         return previous != UpdateCheck.installed && (previous != nil || existing)
     }
-    private func markVersionSeen() { UserDefaults.standard.set(UpdateCheck.installed,forKey:"lastLaunchedVersion") }
+    private func markVersionSeen() {
+        let defaults=UserDefaults.standard, seen=defaults.string(forKey:"lastLaunchedVersion")
+        // What's New shows the news of every Recall since then (BunniWhatsNew.showsTwo).
+        if let seen,seen != UpdateCheck.installed { defaults.set(seen,forKey:"versionBeforeUpdate") }
+        defaults.set(UpdateCheck.installed,forKey:"lastLaunchedVersion")
+    }
     /// The startup check's result when it arrives within a few seconds; a slow
     /// or missing network never delays play.
     private func pendingUpdate() async -> AvailableUpdate? {

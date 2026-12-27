@@ -100,6 +100,19 @@ class Engine(unittest.TestCase):
                 fr.engine(PLAN, cache/'c', None)
                 self.assertEqual(len(asked), 2)
 
+    def test_a_recall_follow_up_never_takes_an_engine_from_the_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pins = {'runtime.tar.gz': hashlib.sha256(b'engine').hexdigest()}
+            (Path(folder)/f'engine-{pins["runtime.tar.gz"]}.tar.gz').write_bytes(b'engine')
+            plan = dict(PLAN, engine_image=dict(PLAN['engine_image'], kind='recall'))
+
+            def image(source, out, names, team):
+                (Path(out)/'runtime.tar.gz').write_bytes(b'a newer engine')
+
+            with mock.patch.object(fr, 'pinned_archives', return_value=pins), mock.patch.object(fr, 'ROOT', Path(folder)), \
+                    mock.patch.object(fr, 'engine_from_image', side_effect=image), self.assertRaises(fr.BuildError):
+                fr.engine(plan, folder, 'ABCDE12345')
+
     def test_release_json_pins_both_engines(self):
         pins = fr.pinned_archives()
         self.assertEqual(next(iter(pins)), 'runtime.tar.gz')

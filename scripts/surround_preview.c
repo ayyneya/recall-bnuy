@@ -118,8 +118,8 @@ static float *load_wav(const char *path, unsigned long long *frames_out, int *ch
         mask = fmt[20] | fmt[21] << 8 | fmt[22] << 16 | (uint32_t)fmt[23] << 24;
         is_float = fmt[24] == 3;
     }
-    *why = "unsupported_format";   /* 16, 24 or 32 bits, up to 18 channels */
-    if (!rate || !channels || channels > 18 || align != channels * bytes || (is_float ? bytes != 4 : (bytes < 2 || bytes > 4))) { fclose(f); return NULL; }
+    *why = "unsupported_format";   /* 16, 24 or 32 bits, up to 18 channels, 8 to 384 kHz */
+    if (rate < 8000 || rate > 384000 || !channels || channels > 18 || align != channels * bytes || (is_float ? bytes != 4 : (bytes < 2 || bytes > 4))) { fclose(f); return NULL; }
     if (!mask) mask = channels == 1 ? 0x4 : channels == 2 ? 0x3 : channels == 4 ? 0x33 : channels == 6 ? 0x3F : channels == 8 ? 0x63F : 0;
     for (c = 0; c < (int)channels; c++) {
         while (bit && !(mask & bit)) bit <<= 1;
@@ -132,6 +132,7 @@ static float *load_wav(const char *path, unsigned long long *frames_out, int *ch
     fclose(f);
     step = (double)rate / RATE;
     n = (unsigned long long)(frames / step);
+    if (n > (unsigned long long)RATE * 60 * 30) { free(data); return NULL; }
     if (!(out = calloc(n * 8 + 8, sizeof(float)))) { free(data); return NULL; }
     for (i = 0, pos = 0; i < n; i++, pos += step) {
         unsigned long long j = (unsigned long long)pos;

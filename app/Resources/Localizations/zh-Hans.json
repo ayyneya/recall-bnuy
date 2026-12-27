@@ -1182,7 +1182,13 @@
     "Apple’s translator, which earlier versions of {0} ran on. Use it if something isn’t right on FEX.": "Apple 的转译器，早期版本的 {0} 使用的就是它。如果 FEX 出现问题，可以改用它。",
     "Overwatch now runs on FEX and doesn’t need Rosetta. You can switch back to Rosetta in Settings › Advanced.": "《守望先锋》现在在 FEX 上运行，不需要 Rosetta。你可以在“设置 › 高级”中切换回 Rosetta。",
     "Choose it for headphones or speakers in Settings › Audio.": "在“设置 › 音频”中选择用于耳机或扬声器。",
-    "Switch to the {0} engine?": "切换到 {0} 引擎？"
+    "Switch to the {0} engine?": "切换到 {0} 引擎？",
+    "Smoother matches": "对局更流畅",
+    "The shaders Recall prepares now load on Macs in every language, so matches stutter less.": "Recall 准备的着色器现在可在任何语言的 Mac 上加载，对局卡顿更少。",
+    "Korean accounts": "韩国账号",
+    "Overwatch no longer closes right after it starts on the new engine.": "守望先锋在新引擎上启动后不再立即关闭。",
+    "Typing in chat": "聊天输入",
+    "Korean, Chinese and Japanese now come out right in Overwatch’s chat.": "现在可以在守望先锋聊天中正确输入韩文、中文和日文。"
   },
   "InfoPlist": {
     "Voice chat in Overwatch uses your microphone.": "守望先锋的语音聊天会使用你的麦克风。",

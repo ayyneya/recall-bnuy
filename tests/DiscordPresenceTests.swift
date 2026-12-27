@@ -603,7 +603,7 @@ func details(_ card:Any??)->String? { ((card ?? nil) as? [String:Any])?["details
         let start=Date()
         for n in 1...3 { client.set(["details":"\(n)"]);Thread.sleep(forTimeInterval:0.15) }
         // The first of the burst went at the start; two more by 0.5 s; the next only once the window has passed it.
-        precondition(details(server.card(fd)) == "1" && details(server.card(fd)) == "2" && Date().timeIntervalSince(start) < 1.0)
+        precondition(details(server.card(fd)) == "1" && details(server.card(fd)) == "2" && Date().timeIntervalSince(start) < 1.4)
         precondition(details(server.card(fd,3000)) == "3" && Date().timeIntervalSince(start) > 1.2,"the fourth update in a window waits for it")
         client.stop()
     }

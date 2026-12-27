@@ -826,11 +826,18 @@ jobs:
           failed=$(jq -r 'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled")) | map(.key) | join(", ")' <<< "$RESULTS")
           if [ "$KIND" = recall ]; then name=$UPSTREAM_TAG; else name=v$VERSION; fi
           [ -n "$name" ] && [ "$name" != v ] || name="the release plan"
+          # A job GitHub never found a machine for is neither failed nor cancelled here, and what follows it is skipped.
+          # The finished jobs' files are kept, so that re-running the failed jobs of this run picks up where it stopped.
+          if [ -z "$failed" ] && [ "$(jq -r .release.result <<< "$RESULTS")" != success ]; then
+            echo "Not released: a job never started. Re-run the failed jobs of this run: $RUN" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           if [ -z "$failed" ]; then
             echo "Release run finished: $name" >> "$GITHUB_STEP_SUMMARY"
             if [ "$KIND" = recall ] && [ "$DRY" != true ]; then
-              issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --author 'app/github-actions' --json number,title \
-                --jq ".[] | select(.title | startswith(\"Recall ${UPSTREAM_TAG#v} is out.\")) | .number" | head -1)
+              # The REST list: "gh issue list --author" did not find the job's own issue (Recall 2.0.0's stayed open).
+              issue=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+                --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.title | startswith(\"Recall ${UPSTREAM_TAG#v} is out.\"))) | .number" | head -1)
               if [ -n "$issue" ]; then
                 if [ "$REPAIRED" = true ]; then
                   gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "Bunni $VERSION is prepared: the merge needed repairs, so players see nothing until \`scripts/fork_ship.sh promote\`. Run: $RUN"
