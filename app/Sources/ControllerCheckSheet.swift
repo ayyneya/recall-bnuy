@@ -21,7 +21,7 @@ struct ControllerCheckSheet:View {
                 LauncherPanel(inset:12) {
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:4),spacing:8) {
                         ForEach(Array(ControllerCheck.Input.allCases.enumerated()),id:\.offset) { index,input in
-                            tile(input,got:check.got[index],now:check.phase == .checking && index == check.current)
+                            tile(input,model:check.model,got:check.got[index],now:check.phase == .checking && index == check.current)
                         }
                     }
                 }
@@ -58,7 +58,7 @@ struct ControllerCheckSheet:View {
         case .waiting: progress(L("Connect your controller, or turn it on."))
         case .checking:
             let input=ControllerCheck.Input.allCases[check.current]
-            Text(L("Press {0}",input.name)).font(LauncherStyle.font(22,.semibold)).frame(maxWidth:.infinity,alignment:.leading)
+            Text(L("Press {0}",input.name(on:check.model))).font(LauncherStyle.font(22,.semibold)).frame(maxWidth:.infinity,alignment:.leading)
                 .accessibilityAddTraits(.updatesFrequently)
         case .done:
             let wrong=check.wrong
@@ -70,7 +70,7 @@ struct ControllerCheckSheet:View {
                     Label(L("{0} arrived as something else:",wrong.count.formatted()),systemImage:"exclamationmark.triangle.fill")
                         .font(LauncherStyle.font(14,.semibold)).foregroundStyle(.orange)
                     ForEach(Array(wrong.enumerated()),id:\.offset) { _,pair in
-                        Text(L("{0} came through as {1}",pair.expected.name,pair.got.name)).font(LauncherStyle.font(12))
+                        Text(L("{0} came through as {1}",pair.expected.name(on:check.model),pair.got.name(on:check.model))).font(LauncherStyle.font(12))
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
@@ -83,12 +83,12 @@ struct ControllerCheckSheet:View {
             .frame(maxWidth:.infinity,alignment:.leading)
     }
 
-    private func tile(_ input:ControllerCheck.Input, got:ControllerCheck.Input?, now:Bool)->some View {
+    private func tile(_ input:ControllerCheck.Input, model:ControllerCheck.Model, got:ControllerCheck.Input?, now:Bool)->some View {
         let symbol=got.map { $0 == input ? "checkmark.circle.fill" : "xmark.circle.fill" } ?? (now ? "circle.dotted" : "circle")
         let color:Color=got.map { $0 == input ? .green : .orange } ?? (now ? .primary : .secondary)
         return HStack(spacing:6) {
             Image(systemName:symbol).foregroundStyle(color)
-            Text(input.name).font(LauncherStyle.font(12,now ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(input.name(on:model)).font(LauncherStyle.font(12,now ? .semibold : .regular)).lineLimit(1).minimumScaleFactor(0.8)
             Spacer(minLength:0)
         }.padding(.horizontal,8).padding(.vertical,6)
             .background(now ? Color.primary.opacity(0.08) : .clear,in:RoundedRectangle(cornerRadius:8,style:.continuous))

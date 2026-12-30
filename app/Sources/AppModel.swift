@@ -133,6 +133,16 @@ final class AppModel {
     var metalFXSharpening=Sharpening(rawValue:UserDefaults.standard.string(forKey:"metalFXSharpening") ?? "") ?? .off {
         didSet { UserDefaults.standard.set(metalFXSharpening.rawValue,forKey:"metalFXSharpening") }
     }
+    /// Smooth shader loading (Settings › Graphics; worker: launch --async-shaders, portable_renderer.h): while a
+    /// shader is built, the frame goes on without that one thing. On by default, as in Recall 2.2; FEX only.
+    var asyncShaders=UserDefaults.standard.object(forKey:"asyncShaders") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(asyncShaders,forKey:"asyncShaders") }
+    }
+    /// Efficient rendering (Settings › Graphics; worker: launch --trim-render-targets): skips drawing targets the
+    /// game never writes to. On by default, as in Recall 2.2; FEX only.
+    var trimRenderTargets=UserDefaults.standard.object(forKey:"trimRenderTargets") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(trimRenderTargets,forKey:"trimRenderTargets") }
+    }
     /// Settings › Advanced › Logging (LoggingSetting; worker: launch --logging). Off unless the player
     /// turns it on, any mix of presets (REC-51); Battle.net carries it from when it opens, like the HUD.
     /// While it's on the home screen says so (LoggingReminder), and the support report and saved logs
@@ -1370,7 +1380,8 @@ final class AppModel {
         let launchEvents:[[String:Any]]
         do {
             launchEvents=try await service.run("launch",(play ? ["--play","1"] : [])+["--metal-hud",metalHUD ? "1" : "0",
-                "--metalfx",metalFXUpscaling ? "1" : "0","--sharpening",metalFXSharpening.rawValue,"--game-mode",gameMode ? "1" : "0",
+                "--metalfx",metalFXUpscaling ? "1" : "0","--sharpening",metalFXSharpening.rawValue,
+                "--async-shaders",asyncShaders ? "1" : "0","--trim-render-targets",trimRenderTargets ? "1" : "0","--game-mode",gameMode ? "1" : "0",
                 "--mouse",mouseInput.rawValue,"--faster-keys",fasterKeys ? "1" : "0","--speaker-setup",speakerSetup.rawValue,"--surround-filters",SurroundSettings.filters(root:root)?.path ?? "","--shortcuts",keyOverrides.joined(separator:",")] +
                 logging.launchArguments(custom:loggingCustom) +
                 (rendererLines.isEmpty ? [] : ["--renderer-custom",rendererLines.joined(separator:"\n")]),event:receive)
@@ -1825,7 +1836,7 @@ final class AppModel {
         let otherApps:[String:Any]=["at_last_launch":launchLoad ?? "none","now":fresh ? macLoad.report as Any : "not_checked"]
         var data:[String:Any]=["schema":7,"discord_presence":discord.report,"game_mode":gameMode ? "on" : "off","custom_renderer":rendererCustomOn ? "on" : "off","display_sync":RendererSettings.displaySync(root:root),
                                 "mouse_input":mouseInput.rawValue,"mouse_rate":"all","faster_keys":fasterKeys ? "on" : "off","speaker_setup":speakerSetup.rawValue,"engine":engine.rawValue,"key_overrides":keyOverrides.count,"input_monitoring":InputMonitoring.access.rawValue,
-                                "other_apps":otherApps,"logging":logs,"battlenet":battleNet,"app_language":AppLanguage.current,"default_browser":browser,"main_display":display,"app_version":release?.appVersion ?? "unknown","runtime_version":state["active_runtime"] as? String ?? "not_installed","macos":ProcessInfo.processInfo.operatingSystemVersionString,"memory_gib":ProcessInfo.processInfo.physicalMemory>>30,"architecture":"arm64","free_gib":freeBytes>>30,"game_installed":gameInstalled,"display_resolution":"\(resolution.width)x\(resolution.height)","metalfx_upscaling":metalFXUpscaling ? "on" : "off","metalfx_sharpening":metalFXSharpening.rawValue,"install_location":InstallLocation.isStandard(root) ? "default" : (InstallLocation.isInternal(root) ? "other_internal" : "external"),"recent_stages":lastEvents,"last_error":failure.reportCode,"shaders":ShaderRecord.read(root:root),"shader_memory":shaderMemory]
+                                "other_apps":otherApps,"logging":logs,"battlenet":battleNet,"app_language":AppLanguage.current,"default_browser":browser,"main_display":display,"app_version":release?.appVersion ?? "unknown","runtime_version":state["active_runtime"] as? String ?? "not_installed","macos":ProcessInfo.processInfo.operatingSystemVersionString,"memory_gib":ProcessInfo.processInfo.physicalMemory>>30,"architecture":"arm64","free_gib":freeBytes>>30,"game_installed":gameInstalled,"display_resolution":"\(resolution.width)x\(resolution.height)","metalfx_upscaling":metalFXUpscaling ? "on" : "off","metalfx_sharpening":metalFXSharpening.rawValue,"async_shaders":asyncShaders ? "on" : "off","trim_render_targets":trimRenderTargets ? "on" : "off","install_location":InstallLocation.isStandard(root) ? "default" : (InstallLocation.isInternal(root) ? "other_internal" : "external"),"recent_stages":lastEvents,"last_error":failure.reportCode,"shaders":ShaderRecord.read(root:root),"shader_memory":shaderMemory]
         if rendererCustomOn { data["custom_renderer_lines"]=rendererLines }
         data["security_software"]=securityCheck.report
         data["repair"]=lastRepair.isEmpty ? "not_run" as Any : lastRepair as Any

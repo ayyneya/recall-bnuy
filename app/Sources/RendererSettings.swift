@@ -17,7 +17,9 @@ enum RendererSettings {
     /// worker leaves the player's lines for them out.
     static let canvas:Set<String>=["dxgi.fullscreenCanvasWidth","dxgi.fullscreenCanvasHeight"]
     static let sharpening="d3d11.metalfxSharpness"
-    static func recalls(_ name:String)->Bool { canvas.contains(name) || name == sharpening }
+    /// Settings › Graphics' two switches for the FEX engine (2.2).
+    static let asyncShaders="d3d11.asyncPipelines",trimTargets="d3d11.trimUnusedRenderTargets"
+    static func recalls(_ name:String)->Bool { canvas.contains(name) || [sharpening,asyncShaders,trimTargets].contains(name) }
     /// The most text the setting holds; the worker gets the lines as one launch argument.
     static let limit=4000
 
@@ -122,6 +124,8 @@ enum RendererSettings {
         case .unknown(let name,let suggestion?): return L("Line {0}: {1} isn’t a setting. Did you mean {2}?",number,name,suggestion)
         case .unknown(let name,nil): return L("Line {0}: {1} isn’t a setting the renderer reads, so it does nothing.",number,name)
         case .recalls(let name) where canvas.contains(name): return L("Line {0}: {1} follows your resolution in Settings › Display, so this line isn’t used.",number,name)
+        case .recalls(let name) where name == asyncShaders: return L("Line {0}: {1} follows Smooth shader loading in Settings › Graphics, so this line isn’t used.",number,name)
+        case .recalls(let name) where name == trimTargets: return L("Line {0}: {1} follows Efficient rendering in Settings › Graphics, so this line isn’t used.",number,name)
         case .recalls(let name): return L("Line {0}: {1} follows Sharpening in Settings › Graphics, so this line isn’t used.",number,name)
         case .value(let name,.bool): return L("Line {0}: {1} takes True or False.",number,name)
         case .value(let name,.tristate): return L("Line {0}: {1} takes True, False or Auto.",number,name)
@@ -206,7 +210,7 @@ struct RendererSettingsSheet:View {
                 }
             }
             Label {
-                Text(sentences(L("These change how Overwatch is drawn and can cause stutter, input lag or a black screen. Resolution and sharpening always come from {0}’s settings.",Brand.name),
+                Text(sentences(L("These change how Overwatch is drawn and can cause stutter, input lag or a black screen. Resolution, sharpening, smooth shader loading and efficient rendering always come from {0}’s settings.",Brand.name),
                                L("Changes take effect the next time you press Play.")))
                     .fixedSize(horizontal:false,vertical:true)
             } icon: { Image(systemName:"exclamationmark.triangle").accessibilityHidden(true) }
@@ -260,7 +264,7 @@ struct RendererSettingsSheet:View {
                     } else {
                         Text(verbatim:shown.joined(separator:"\n")).font(.system(size:11,design:.monospaced)).textSelection(.enabled)
                             .fixedSize(horizontal:false,vertical:true)
-                        Text(L("Resolution and sharpening are set at each launch from your settings.")).font(LauncherStyle.font(11)).foregroundStyle(.secondary)
+                        Text(L("Resolution, sharpening, smooth shader loading and efficient rendering are set at each launch from your settings.")).font(LauncherStyle.font(11)).foregroundStyle(.secondary)
                     }
                 }.padding(12).frame(maxWidth:.infinity,alignment:.leading)
                     .background(.primary.opacity(0.05),in:RoundedRectangle(cornerRadius:10,style:.continuous))

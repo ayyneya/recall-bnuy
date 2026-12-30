@@ -763,7 +763,7 @@ struct BunniWhatsNew: View {
         return notes[AppLanguage.current] ?? notes["en"] ?? []
     }
     static var showsRecall:Bool { Bunni.version == Bunni.base || mine.isEmpty }
-    /// Recall 2.1, in short.
+    /// Recall 2.2, in short.
     static var recall:[(symbol:String,title:String,detail:String)] { WhatsNew.items }
     /// The update came from before Recall 2.0, on any later release: its news is new to this player too.
     static var showsTwo:Bool {

@@ -43,6 +43,8 @@ final class AppDelegate: NSObject { @objc func forceQuit() {} }
         // What the worker leaves out.
         precondition(problem("dxgi.fullscreenCanvasWidth = 800") == .recalls("dxgi.fullscreenCanvasWidth"))
         precondition(problem("d3d11.metalfxSharpness = 1") == .recalls("d3d11.metalfxSharpness"))
+        precondition(problem("d3d11.asyncPipelines = True") == .recalls("d3d11.asyncPipelines"))
+        precondition(problem("d3d11.trimUnusedRenderTargets = False") == .recalls("d3d11.trimUnusedRenderTargets"))
         precondition(problem("[Overwatch.exe]") == .section)
         precondition(problem("frame rate 60") == .unreadable)
         precondition(problem("max-fps = 60") == .unreadable)

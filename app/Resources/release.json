@@ -1,19 +1,19 @@
 {
-  "appVersion": "2.1.0",
-  "runtimeVersion": "fex-20261226.1",
+  "appVersion": "2.2.0",
+  "runtimeVersion": "fex-20261228.3",
   "runtimeArchive": "runtime.tar.gz",
-  "runtimeSHA256": "6f199050616766fdd14fb4a6f0c0fba84d7b9051d2695db25d5478019159fdba",
+  "runtimeSHA256": "ebdc035ea1458de38cc6f7776354808c82523faafaa22932501607352ff6463b",
   "defaultEngine": "fex",
   "engines": {
     "fex": {
-      "version": "fex-20261226.1",
+      "version": "fex-20261228.3",
       "archive": "runtime.tar.gz",
-      "sha256": "6f199050616766fdd14fb4a6f0c0fba84d7b9051d2695db25d5478019159fdba"
+      "sha256": "ebdc035ea1458de38cc6f7776354808c82523faafaa22932501607352ff6463b"
     },
     "rosetta": {
-      "version": "phase2-20261226.1",
+      "version": "phase2-20261228.1",
       "archive": "runtime-rosetta.tar.gz",
-      "sha256": "aedc7b99d08e8480fe55b0231f5af50edb5aa520c8b720262751244659772683"
+      "sha256": "9e2486b1bbd8d278ff3a428596aecebd32a21aac708216c66094001605858701"
     }
   },
   "installerURL": "https://downloader.battle.net/download/installer/win/1.0.66/Battle.net-Setup.exe",

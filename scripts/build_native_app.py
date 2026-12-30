@@ -123,7 +123,7 @@ def build(output,workspace,runtime_archive,icon=None,identity=None,preview=False
     # Settings › General › Controller › Check (ControllerCheck.swift) runs this with the runtime's Wine.
     mingw=ROOT/'runtime/toolchains/llvm-mingw-20251216-ucrt-macos-universal/bin/x86_64-w64-mingw32-clang'
     if not mingw.exists():raise ValueError(f'The controller check needs the pinned LLVM-MinGW at {mingw.parent.parent}.')
-    run(mingw,'-ffile-prefix-map='+str(ROOT)+'=/ow2-source','-O2','-Wall',ROOT/'scripts/controller_check.c','-lxinput1_4','-o',resources/'controller_check.exe')
+    run(mingw,'-ffile-prefix-map='+str(ROOT)+'=/ow2-source','-O2','-Wall',ROOT/'scripts/controller_check.c','-lxinput1_4','-lsetupapi','-lhid','-o',resources/'controller_check.exe')
     # Settings › Audio › Headphone surround › Settings…' live preview (SurroundSettings.swift,
     # scripts/surround_preview.c, from SteamDriver): the fitted model with the player's settings, played
     # natively; Save bakes the file Wine loads. Its head table (MIT KEMAR, licenses/MIT-KEMAR-HRTF.txt)

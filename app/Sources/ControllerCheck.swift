@@ -4,7 +4,7 @@ import Observation
 /// Settings › General › Controller › Check (ControllerCheckSheet): what Overwatch would get from the
 /// player's controller. controller_check.exe (scripts/controller_check.c, in the app's Resources) runs
 /// with the active runtime's Wine in a prefix of its own (<root>/controller-check/prefix, made on
-/// first use), never the game's, and streams what XInput reports. The check names one input at a
+/// first use), never the game's, and streams what Overwatch would get, through XInput or, from a PlayStation controller, its own reports. The check names one input at a
 /// time; once the pad is at rest, the first button pressed or trigger pulled is what arrived for it.
 /// The sticks are left out, so drift can't count. While a stick moves, the probe's update count is
 /// the pad's report rate as a game sees it.
@@ -32,6 +32,23 @@ final class ControllerCheck {
             case .rightStick: L("Right stick click")
             }
         }
+        /// The name on the player's controller: a PlayStation one's buttons are in the same places as XInput's.
+        func name(on model:Model)->String {
+            guard model != .xbox else { return name }
+            switch self {
+            case .a: return "✕"
+            case .b: return "○"
+            case .x: return "□"
+            case .y: return "△"
+            case .lb: return "L1"
+            case .rb: return "R1"
+            case .lt: return "L2"
+            case .rt: return "R2"
+            case .start: return "Options"
+            case .back: return model == .ps4 ? "Share" : "Create"
+            default: return name
+            }
+        }
         /// XInput's wButtons bit; the triggers have none.
         var bit:UInt16? {
             switch self {
@@ -53,12 +70,15 @@ final class ControllerCheck {
             }
         }
     }
+    /// Which kind of controller the probe found: one Overwatch reads through XInput, or a PlayStation one it reads itself.
+    enum Model:String { case xbox, ps4, ps5 }
     enum Phase:Equatable { case idle, preparing, starting, waiting, checking, done, failed(String) }
 
     private(set) var phase=Phase.idle
     /// What arrived for each input, in Input.allCases order; nil until it's been asked for.
     private(set) var got=[Input?](repeating:nil,count:Input.allCases.count)
     private(set) var current=0
+    private(set) var model=Model.xbox
     /// The highest update count of the last three seconds: about the pad's rate while a stick moves.
     private(set) var rate:Int?
     private var recentRates=[Int]()
@@ -151,8 +171,10 @@ final class ControllerCheck {
         case "waiting","lost":
             if phase != .done { phase = .waiting }
             armed=false
-        case "slot":
-            if phase != .done { phase = .checking }
+        case "slot","pad":   // slot N, or pad, its model (ps4, ps5) and usb or bluetooth
+            guard phase != .done else { return }
+            model=parts.first == "pad" ? parts.dropFirst().first.flatMap { Model(rawValue:String($0)) } ?? .ps5 : .xbox
+            armed=false;phase = .checking
         case "rate":
             guard parts.count == 2,let value=Int(parts[1]) else { return }
             recentRates=Array((recentRates+[value]).suffix(3));rate=recentRates.max()

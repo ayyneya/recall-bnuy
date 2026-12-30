@@ -38,6 +38,8 @@ struct SettingsSheet:View {
     @State private var confirmRebuildShaders=false
     @State private var confirmKorean=false
     @State private var aboutUpscaling=false
+    @State private var aboutShaders=false
+    @State private var aboutRendering=false
     /// Logging: the setting waiting for the FPS warning's Turn On, and Custom's text being typed.
     @State private var confirmLogging:LoggingSetting?
     @State private var customDraft:String?
@@ -155,6 +157,7 @@ struct SettingsSheet:View {
             resetDisplay
         case .graphics:
             upscaling
+            fexGraphics
             metalHUD
             gameModeSetting
             shaderMemory
@@ -503,6 +506,41 @@ struct SettingsSheet:View {
                 if let running=model.running { closeFirst(running,several:true) }
             }
         }
+    }
+    /// Recall 2.2's two switches in the FEX engine's renderer, both on by default. The Rosetta engine has neither.
+    private var fexGraphics:some View {
+        let fex=model.engine == .fex
+        return LauncherPanel(inset:16) {
+            VStack(alignment:.leading,spacing:6) {
+                SettingSwitch(title:L("Smooth shader loading"),
+                              detail:fex ? L("Fewer freezes in matches. New things may appear a moment late instead.") : L("Available with the FEX engine."),
+                              isOn:$model.asyncShaders,disabled:!fex || model.running != nil) {
+                    about(L("About smooth shader loading"),$aboutShaders) {
+                        GraphicsInfo(title:L("Smooth shader loading"),text:[
+                            (nil,L("The first time something new appears in a match, its shader has to be built. The game keeps going while that happens, and that one thing appears a moment later. With this off, Overwatch freezes until the shader is ready.")),
+                            (L("What you may notice"),L("If you’ve played on this Mac before, new things are usually just one frame late. On a new installation, things can pop in for about the first minute on your first map.")),
+                            (L("If something doesn’t look right"),L("Close Battle.net, turn it off, then press Play. Your FPS stays the same either way."))])
+                    }
+                }
+                Divider().padding(.vertical,6)
+                SettingSwitch(title:L("Efficient rendering"),
+                              detail:fex ? L("Skips drawing work Overwatch never uses. The picture stays the same.") : L("Available with the FEX engine."),
+                              isOn:$model.trimRenderTargets,disabled:!fex || model.running != nil) {
+                    about(L("About efficient rendering"),$aboutRendering) {
+                        GraphicsInfo(title:L("Efficient rendering"),text:[
+                            (nil,L("In every frame, Overwatch sets up some drawing work and never uses it. This skips that work, so your Mac’s graphics chip has less to do. The picture stays the same.")),
+                            (L("What you may notice"),L("FPS can go up a little when the graphics chip is what holds it back. If you cap your FPS, the chip simply works less.")),
+                            (L("If something doesn’t look right"),L("Close Battle.net, turn it off, then press Play."))])
+                    }
+                }
+                if let running=model.running { closeFirst(running,several:true) }
+            }
+        }
+    }
+    private func about<Info:View>(_ label:String,_ shown:Binding<Bool>,@ViewBuilder info:@escaping ()->Info)->some View {
+        Button { shown.wrappedValue=true } label: { Image(systemName:"info.circle").font(.system(size:14)) }
+            .buttonStyle(.borderless).foregroundStyle(.secondary).help(label).accessibilityLabel(label)
+            .infoPopover(isPresented:shown) { info() }
     }
     /// Overwatch gets the HUD from Battle.net, which starts it; so the switch changes only
     /// while Battle.net is closed, and Settings offers to close it.
@@ -1017,6 +1055,22 @@ struct MouseInfo:View {
             Text(title).font(LauncherStyle.font(12,.semibold))
             Text((try? AttributedString(markdown:text)) ?? AttributedString(text)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
+    }
+}
+/// The info buttons of Settings › Graphics' two switches for the FEX engine: a few short paragraphs, some titled.
+struct GraphicsInfo:View {
+    let title:String
+    let text:[(lead:String?,body:String)]
+    var body:some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text(title).font(LauncherStyle.font(15,.semibold)).accessibilityAddTraits(.isHeader)
+            ForEach(text.indices,id:\.self) { index in
+                VStack(alignment:.leading,spacing:3) {
+                    if let lead=text[index].lead { Text(lead).fontWeight(.semibold) }
+                    Text(text[index].body).foregroundStyle(.secondary).lineSpacing(3).fixedSize(horizontal:false,vertical:true)
+                }
+            }
+        }.font(LauncherStyle.font(13)).padding(20).frame(width:380,alignment:.leading)
     }
 }
 /// Settings › Graphics' info button: what MetalFX upscaling is, how Recall provides it, and
