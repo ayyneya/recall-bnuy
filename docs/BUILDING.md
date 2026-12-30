@@ -19,14 +19,12 @@ reference.
 | Wine | `https://media.codeweavers.com/pub/crossover/source/crossover-sources-26.3.0.tar.gz`, `sources/wine` subtree |
 | Engine recipe reference | Soju commit `3a350b32bf906dd2a509b18c642a5a2676de022a`, `engine-v1.5` |
 | LLVM / Windows compiler | LLVM 15.0.7 x86_64; llvm-mingw 20251216 UCRT macOS universal |
-| Other build tools | Bison 3.8.2, Python 3.10+, Meson/Ninja, Apple Command Line Tools (macOS 26.5 SDK) and Metal compiler |
+| Other build tools | Bison 3.8.2, Python 3.11+, Meson/Ninja, Apple Command Line Tools (macOS 26.5 SDK) and Metal compiler |
 
-Initialize DXMT at its exact commit and initialize the pinned DirectX and NVAPI
-headers submodules. Apply, once each and in this order, `patches/dxmt-v1-private.patch`,
-`patches/dxmt-v1-performance.patch`, `patches/dxmt-portable-metal.patch`,
-`patches/dxmt-metalfx-upscaling.patch`, `patches/dxmt-shader-pack.patch`,
-`patches/dxmt-gpu-errors.patch`, `patches/dxmt-stream-output.patch` and
-`patches/dxmt-session-numbers.patch`.
+Use the pinned commits for DXMT and its DirectX and NVAPI submodules.
+Apply the DXMT patches in the order shown in [SOURCES.json](SOURCES.json).
+The [patch guide](../patches/README.md#dxmt) explains each change.
+
 Extract the Wine source and apply, once each and in this order,
 `patches/wine-v1-canvas.patch`, `patches/wine-mouselook.patch`,
 `patches/wine-portable-directory-boolean.patch`, Soju's
@@ -92,10 +90,20 @@ it to a developer team, with a provisioning profile; without it macOS does not s
 the loader. DXMT's Metal shaders need Xcode's Metal toolchain, or `--metal-cache`
 with shaders compiled before.
 
+To try a `d3d11.dll` of your own in an engine, build it with DXMT's full
+`meson compile`, which also marks each library as Wine's own, or mark it yourself with
+`winebuild --builtin d3d11.dll`. Wine passes over a library without the mark and says
+nothing: it uses the copy in the installation's `system32` instead of yours, and if
+that copy has no mark either, Overwatch closes at once with exit code 0xC0000135.
+
 `tests/engines/run.py` checks both engines on one installation without a game: a new
 installation on one engine, a switch to the other and back, and after each step
 small Windows programs, whether one can hook Direct3D as overlays and anti-cheats do,
-the record a program leaves as it ends, text to speech and DLSS on MetalFX off-screen.
+the record a program leaves as it ends, text to speech, sends that a full connection
+finishes later and DLSS on MetalFX off-screen.
+At the end it tries every kind of controller on both, Xbox, Switch Pro, PS4 and PS5, over USB
+and Bluetooth, without owning one; `tests/controllers/simulated.py` does that by itself, on
+an engine folder.
 
 ## Existing development layout
 
@@ -132,7 +140,7 @@ and a fresh full-engine rebuild remain required before binary publication.
 
 ## Tests
 
-On macOS with Python 3.10+ and Apple Command Line Tools:
+On macOS, the tests require Python 3.11+ and Apple Command Line Tools.
 
 ```sh
 python3 tests/run_portable.py
@@ -168,10 +176,40 @@ AVFoundation, and with FFmpeg when it is installed; it needs an engine with `win
 `app/Resources/release.json` pins) and the pinned LLVM-MinGW. `tests/run_highlights.py` checks the
 app's Highlights window and the Recall mark without Wine.
 
+## Skip unused render targets
+
+From 2.2 this is Efficient rendering in **Settings › Graphics**, on unless the player turns it
+off. It needs the FEX engine, whose build applies the
+[trimming patch](../patches/README.md#unused-render-targets).
+
+Recall's Rosetta engine is built without it. To try it in a Rosetta engine of your own, set
+`BASE_VERSION` to its directory name under `runtime/phase-2/artifacts/`. Set `VERSION` to a new
+version. Set `IDENTITY` to your Developer ID Application certificate fingerprint. The following
+commands rebuild DXMT with the patches and replace `d3d11.dll` and `winemetal.so`.
+
+```sh
+python3 scripts/build_portable_dxmt.py --workspace runtime/phase-2 --jobs 2 --attachment-trim
+python3 scripts/derive_runtime.py --base-version "$BASE_VERSION" \
+    --version "$VERSION" --identity "$IDENTITY" --attachment-trim runtime/phase-2
+```
+
+The switch is for the FEX engine, so turn trimming on yourself:
+
+1. Open **Settings › Advanced › Custom renderer settings › Edit…**.
+2. Add `d3d11.trimUnusedRenderTargets = True` on a separate line.
+3. Enable **Use these settings**.
+4. Select **Save**.
+
+The change takes effect the next time you select **Play**.
+To disable trimming, remove the line. Select **Save**.
+
+See the [offscreen tests](../tests/attachment_trim/README.md) for pixel and performance checks.
+
 ## Release build pipeline
 
-Each script prints its options with `--help`. Run them in order from a clean
-checkout with Apple Command Line Tools, clang, make, pkg-config and Python 3.10+:
+The release build requires Python 3.11+, Apple Command Line Tools, clang, make
+and pkg-config. Each script prints its options with `--help`.
+Run these commands in order from a clean checkout.
 
 ```sh
 python3 scripts/build_portable_runtime.py --workspace runtime/phase-2 --download-only
