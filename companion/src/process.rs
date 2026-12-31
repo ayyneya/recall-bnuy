@@ -1233,11 +1233,21 @@ mod tests {
         assert_eq!(prefix(&["WINEPREFIX=", "WINEPREFIX=/good"]), path("/good"));
     }
 
+    /// A look sees every process there is, other tests' stand-in games too: those that start one take turns.
+    #[cfg(unix)]
+    static STAND_INS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(unix)]
+    fn my_turn() -> std::sync::MutexGuard<'static, ()> {
+        STAND_INS.lock().unwrap_or_else(|held| held.into_inner())
+    }
+
     /// The real scan, with a process made to look like the game under Wine: found by its number, read alone after,
     /// and gone when it ends.
     #[cfg(unix)]
     #[test]
     fn finds_a_running_game_and_sees_it_end() {
+        let _turn = my_turn();
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
         let prefix = "/tmp/owp-test-prefix/not there";
@@ -1924,6 +1934,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_same_game_as_sysinfo_found() {
+        let _turn = my_turn();
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
         let prefix = "/tmp/owp-test-prefix/the same";
@@ -1999,6 +2010,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_followed_loader_that_changes_its_name_is_still_the_game() {
+        let _turn = my_turn();
         use std::io::Write;
         use std::process::{Command, Stdio};
         let folder = std::env::temp_dir().join(format!("owp-loader-{}", std::process::id()));
@@ -2049,6 +2061,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_game_just_started_is_found_at_that_look() {
+        let _turn = my_turn();
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
         let mut ours = os::Processes::new().unwrap();
@@ -2079,6 +2092,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_long_command_line_is_read_whole_and_not_kept() {
+        let _turn = my_turn();
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
         // As long as Linux lets one argument be (128 KB), and many times the buffer. It names the game over and
