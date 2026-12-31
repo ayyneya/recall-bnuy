@@ -1,6 +1,7 @@
 //! The command line, read by hand: a few options don't need a crate.
 
-use crate::card::{fits_as_image, Images, Level};
+use crate::card::{Images, Level};
+use crate::rules;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -81,7 +82,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, String>
                 .map_err(|_| format!("{name}: not readable text"))
         };
         let image = |v: String| {
-            fits_as_image(&v).then_some(v).ok_or(format!(
+            rules::image(&v).is_some().then_some(v).ok_or(format!(
                 "{name} takes an https address of 300 characters at most"
             ))
         };

@@ -1,7 +1,8 @@
 //! One card for the running game (Swift: DiscordPresence): follows the log at Live and keeps the card current.
 
-use crate::card::{activity, Images, Level};
+use crate::card::{activity, Images, Level, PresenceFacts, PresenceTexts};
 use crate::event::stamp;
+use crate::rules;
 use crate::tail::LogTail;
 use crate::tracker::PresenceTracker;
 use crate::Millis;
@@ -17,6 +18,7 @@ pub trait Sink {
 pub struct Runner<S: Sink> {
     pub sink: S,
     level: Level,
+    texts: PresenceTexts,
     images: Images,
     verbose: bool,
     /// Finds the log; asked again until a line of this run has been read.
@@ -43,6 +45,11 @@ impl<S: Sink> Runner<S> {
         Self {
             sink,
             level,
+            // The command line gives the small picture its words (--small-text); without them it has none.
+            texts: PresenceTexts {
+                badge: String::new(),
+                ..PresenceTexts::app(env!("CARGO_PKG_NAME"))
+            },
             images,
             verbose,
             locate,
@@ -99,22 +106,27 @@ impl<S: Sink> Runner<S> {
             }
             run.tracker.apply(&event);
         }
-        let (place, voice) = (run.tracker.state(now), run.tracker.group_voice());
+        let facts = PresenceFacts {
+            place: run.tracker.state(now),
+            voice: run.tracker.group_voice(),
+            competitive: None,
+        };
         let told = format!(
-            "{place:?}, group voice {}",
-            voice.as_ref().map_or(0, |v| v.count)
+            "{:?}, group voice {}",
+            facts.place,
+            facts.voice.as_ref().map_or(0, |v| v.count)
         );
         if self.verbose && self.level == Level::Live && told != run.told {
             eprintln!("[state] {} {told}", stamp(now));
         }
         run.told = told;
-        let card = activity(
-            place,
-            voice.as_ref(),
+        let card = rules::clean(activity(
+            &facts,
             self.level,
             run.launched,
+            &self.texts,
             &self.images,
-        );
+        ));
         if run.shown.as_ref() != Some(&card) {
             self.sink.show(&card);
             run.shown = Some(card);

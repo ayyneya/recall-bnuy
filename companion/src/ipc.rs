@@ -1,13 +1,15 @@
-//! Discord's local protocol (Swift: DiscordFrame, DiscordFrameReader, DiscordIPC), on a thread of its own.
-//!
-//! Not ported: the account check and salted account hash, which only guard the career profile (Full).
+//! Discord's local protocol (Swift: DiscordFrame, DiscordFrameReader, DiscordIPC): no account, no network. The
+//! connection has a thread of its own, asleep unless there is a card to send, an answer to read or a wait to end.
 
 use crate::random_id;
-use crate::transport::Conn;
+use crate::transport::{self, Conn, Sleeper, Waker};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const HANDSHAKE: u32 = 0;
@@ -17,6 +19,7 @@ pub const PING: u32 = 3;
 pub const PONG: u32 = 4;
 
 /// A 4-byte opcode and a 4-byte length (little-endian), then the JSON.
+/// Swift: none for what isn't JSON; a `Value` always is.
 pub fn encode(opcode: u32, payload: &Value) -> Vec<u8> {
     let body = payload.to_string();
     let mut data = Vec::with_capacity(8 + body.len());
@@ -32,7 +35,7 @@ pub struct FrameReader {
     bytes: Vec<u8>,
 }
 
-/// Discord's frames are small; a longer one is not Discord speaking.
+/// Discord's frames are small; a longer one is not Discord speaking (Swift: the reader's `broken`).
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotDiscord;
 
@@ -53,6 +56,7 @@ impl FrameReader {
             };
             let (opcode, length) = (word(0), word(4) as usize);
             if length > Self::LONGEST {
+                self.bytes.clear();
                 return Err(NotDiscord);
             }
             if self.bytes.len() < 8 + length {
@@ -65,6 +69,39 @@ impl FrameReader {
     }
 }
 
+/// A hash of the account's id with a salt only this computer has: it tells two accounts apart and nothing more.
+/// Swift keeps the salt in its settings ("discordAccountSalt"), a UUID made the first time one is needed; here
+/// whoever keeps the settings gives it (`Config::salt`).
+pub fn scrambled(salt: &str, id: &str) -> String {
+    use std::fmt::Write;
+    let hash = Sha256::new().chain_update(salt).chain_update(id).finalize();
+    hash[..12]
+        .iter()
+        .fold(String::with_capacity(24), |mut text, byte| {
+            let _ = write!(text, "{byte:02x}");
+            text
+        })
+}
+
+/// A salt for `scrambled`, in the shape Swift's are (an upper-case UUID). Made once and kept.
+pub fn new_salt() -> String {
+    random_id().to_uppercase()
+}
+
+/// A refused card is sent again leaner until the next READY: no buttons, party or pictures, then the timer alone,
+/// so it still shows "Playing Overwatch".
+pub fn leaner(activity: &Value, step: u8) -> Value {
+    let mut card = activity.clone();
+    if let Some(fields) = card.as_object_mut() {
+        fields.retain(|key, _| match step {
+            0 => true,
+            1 => !matches!(key.as_str(), "buttons" | "party" | "assets"),
+            _ => matches!(key.as_str(), "type" | "timestamps"),
+        });
+    }
+    card
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     pub app_id: String,
@@ -75,9 +112,11 @@ pub struct Config {
     pub spacing: Duration,
     pub burst: usize,
     pub window: Duration,
-    /// The wait before looking again after Discord went away or didn't answer, and the most between looks when it
-    /// isn't there at all (those start at a sixth of it; Recall always waits the whole).
+    /// The wait before looking again after Discord wasn't there, went away or didn't answer.
     pub retry: Duration,
+    /// What the signed-in account's id is hashed with. One made here lasts as long as this value: to know an account
+    /// again after a restart, give the one the settings keep.
+    pub salt: String,
 }
 
 impl Config {
@@ -90,44 +129,129 @@ impl Config {
             burst: 5,
             window: Duration::from_secs(20),
             retry: Duration::from_secs(30),
+            salt: new_salt(),
         }
     }
 }
 
+/// Told the account signed in at each READY, scrambled; none when Discord didn't name one.
+type SignedIn = Box<dyn Fn(Option<&str>) + Send>;
+/// Asked at READY, before anything is sent: true when the account signed in isn't the profile's.
+type HoldsBack = Box<dyn Fn(Option<&str>) -> bool + Send>;
+
 enum Command {
-    Set(Value),
+    Set(Option<Value>, bool),
+    SignedIn(SignedIn),
+    HoldsBack(HoldsBack),
+    /// Answered once everything asked before it is done.
+    Settle(Sender<()>),
     Stop(Sender<()>),
 }
 
-/// The connection: the first of the paths that answers, looked for while there's a card.
+/// What other threads may ask about the connection.
+#[derive(Default)]
+struct Status {
+    connected: AtomicBool,
+    accepted: AtomicBool,
+    attempts: AtomicUsize,
+    answer: Mutex<Option<String>>,
+}
+
+/// The connection to Discord on this computer, safe from any thread: the first of the paths that answers, tried
+/// every half minute while there's a card.
 pub struct DiscordIpc {
+    // In this order: the commands close before the thread is woken for the last time.
     commands: Sender<Command>,
+    waker: Waker,
+    status: Arc<Status>,
+    salt: String,
 }
 
 impl DiscordIpc {
-    /// `note` is told what happens, on the connection's thread.
-    pub fn new(config: Config, note: impl Fn(&str) + Send + 'static) -> Self {
+    /// `note` is told what happens, in words for the person running the program, on the connection's thread.
+    /// Swift: nothing to fail there; here the thread and its waker may not be had (out of descriptors).
+    pub fn new(config: Config, note: impl Fn(&str) + Send + 'static) -> std::io::Result<Self> {
         let (commands, inbox) = mpsc::channel();
-        std::thread::spawn(move || Worker::new(config, Box::new(note)).run(inbox));
-        Self { commands }
+        let (waker, sleeper) = transport::sleeper()?;
+        let status = Arc::new(Status::default());
+        let salt = config.salt.clone();
+        let worker = Worker::new(config, Box::new(note), status.clone());
+        std::thread::Builder::new()
+            .name("discord-ipc".into())
+            .spawn(move || worker.run(inbox, sleeper))?;
+        Ok(Self {
+            commands,
+            waker,
+            status,
+            salt,
+        })
     }
 
-    /// Shows the card; waits until Discord is there.
-    pub fn set(&self, activity: Value) {
-        let _ = self.commands.send(Command::Set(activity));
+    fn tell(&self, command: Command) -> bool {
+        let sent = self.commands.send(command).is_ok();
+        self.waker.wake();
+        sent
+    }
+
+    /// Shows the card, or takes it down with none; waits until Discord is there. `profile`: the card shows the
+    /// profile, so it never goes to another Discord account.
+    pub fn set(&self, activity: Option<Value>, profile: bool) {
+        self.tell(Command::Set(activity, profile));
     }
 
     /// Takes the card down and closes. Nothing more is sent until set is called again.
     pub fn stop(&self) {
         let (done, wait) = mpsc::channel();
-        if self.commands.send(Command::Stop(done)).is_ok() {
+        if self.tell(Command::Stop(done)) {
             // Longer than any write waits; a pipe that hangs is not waited for.
             let _ = wait.recv_timeout(Duration::from_secs(3));
         }
     }
+
+    /// The Discord account signed in, as READY names it, scrambled: never the account itself. Told on the
+    /// connection's thread, at each READY from then on.
+    pub fn on_signed_in(&self, told: impl Fn(Option<&str>) + Send + 'static) {
+        self.tell(Command::SignedIn(Box::new(told)));
+    }
+
+    /// Asked at READY, on the connection's thread, before anything is sent: true when the account signed in isn't the
+    /// profile's. A card with the profile is then not sent on that connection.
+    pub fn hold_back(&self, asked: impl Fn(Option<&str>) -> bool + Send + 'static) {
+        self.tell(Command::HoldsBack(Box::new(asked)));
+    }
+
+    /// An account's id as `on_signed_in` and `hold_back` hear it.
+    pub fn scrambled(&self, id: &str) -> String {
+        scrambled(&self.salt, id)
+    }
+
+    /// Whether Discord has answered, for the support report.
+    pub fn connected(&self) -> bool {
+        self.status.connected.load(Ordering::Relaxed)
+    }
+
+    /// Whether Discord took the last card sent (it answers each one, with an error when it refuses it).
+    pub fn accepted(&self) -> bool {
+        self.status.accepted.load(Ordering::Relaxed)
+    }
+
+    /// Discord's last answer, for the support report (never the card's text): it outlives stop().
+    pub fn last_answer(&self) -> Option<String> {
+        self.status.answer.lock().ok()?.clone()
+    }
+
+    /// How many times the sockets were looked for, once everything asked so far is done: for the tests.
+    pub fn attempts(&self) -> usize {
+        let (done, wait) = mpsc::channel();
+        if self.tell(Command::Settle(done)) {
+            let _ = wait.recv_timeout(Duration::from_secs(3));
+        }
+        self.status.attempts.load(Ordering::Relaxed)
+    }
 }
 
-/// How often a connection is looked at for bytes: while Discord hasn't answered the handshake, and after.
+/// Where the connection has to be looked at for bytes (`transport::LOOKED_AT`), how often: while Discord hasn't
+/// answered the handshake, and after.
 const LOOK_SOON: Duration = Duration::from_millis(50);
 const LOOK: Duration = Duration::from_millis(500);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -135,86 +259,123 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 struct Worker {
     config: Config,
     note: Box<dyn Fn(&str) + Send>,
+    status: Arc<Status>,
+    signed_in: Option<SignedIn>,
+    holds_back: Option<HoldsBack>,
     conn: Option<Conn>,
     reader: FrameReader,
     ready: bool,
+    /// A card was asked for and not taken down with stop().
+    active: bool,
     handshake_by: Option<Instant>,
+    /// A retry is waiting: one at a time.
     retry_at: Option<Instant>,
-    /// Looks in a row that found no socket.
-    misses: u32,
-    /// What the card should be; none takes nothing up.
+    /// The last look found no socket: said once, not at every look.
+    absent: bool,
+    /// What the card should be; none takes it down.
     wanted: Option<Value>,
+    wanted_profile: bool,
+    /// The account signed in isn't the profile's: no card with the profile goes on this connection.
+    withheld: bool,
     pending: bool,
-    /// When the last window's updates went, oldest first.
+    /// When the last window's updates went, oldest first, on a clock the computer's time can't move.
     sent: VecDeque<Instant>,
-    nonce: String,
-    /// A refused card is sent again leaner until the next READY.
+    sent_nonce: Option<String>,
+    /// How lean the card goes: a refused one is sent again leaner until the next READY.
     lean: u8,
-    /// Discord closed for a reason asking again won't change: nothing more until the next game.
+    /// Discord closed for a reason asking again won't change (an unknown listing, version or encoding): nothing more
+    /// until the next game.
     refused: bool,
 }
 
 impl Worker {
-    fn new(config: Config, note: Box<dyn Fn(&str) + Send>) -> Self {
+    fn new(config: Config, note: Box<dyn Fn(&str) + Send>, status: Arc<Status>) -> Self {
         Self {
             config,
             note,
+            status,
+            signed_in: None,
+            holds_back: None,
             conn: None,
             reader: FrameReader::default(),
             ready: false,
+            active: false,
             handshake_by: None,
             retry_at: None,
-            misses: 0,
+            absent: false,
             wanted: None,
+            wanted_profile: false,
+            withheld: false,
             pending: false,
             sent: VecDeque::new(),
-            nonce: String::new(),
+            sent_nonce: None,
             lean: 0,
             refused: false,
         }
     }
 
-    fn run(mut self, inbox: Receiver<Command>) {
+    fn run(mut self, inbox: Receiver<Command>, mut sleeper: Sleeper) {
         loop {
-            let command = match self.wait(Instant::now()) {
-                // Nothing to do until told.
-                None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                Some(wait) => inbox.recv_timeout(wait),
-            };
-            match command {
-                Ok(Command::Set(activity)) => {
-                    self.wanted = Some(activity);
-                    self.pending = true;
-                    if self.conn.is_none() && self.retry_at.is_none() && !self.refused {
-                        self.connect();
-                    }
+            loop {
+                match inbox.try_recv() {
+                    Ok(command) => self.obey(command),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return self.stop(),
                 }
-                Ok(Command::Stop(done)) => {
-                    self.stop();
-                    let _ = done.send(());
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return self.stop(),
             }
             self.read();
             let now = Instant::now();
+            // Discord answers the handshake with READY; one that does not within a few seconds is not usable.
             if self.handshake_by.is_some_and(|by| now >= by) {
                 (self.note)("Discord did not answer the handshake");
-                self.drop_and_retry(self.config.retry);
+                self.disconnect();
+                self.schedule_retry(false);
             }
             if self.retry_at.is_some_and(|at| now >= at) {
-                self.connect();
+                self.retry_at = None;
+                if self.active && self.conn.is_none() {
+                    self.pending = true;
+                    self.connect();
+                }
             }
             self.flush();
+            if !sleeper.sleep(self.conn.as_ref(), self.wait(Instant::now())) {
+                return self.stop();
+            }
         }
     }
 
-    /// How long until there is something to do; none for as long as nothing is asked.
+    fn obey(&mut self, command: Command) {
+        match command {
+            Command::Set(activity, profile) => {
+                self.wanted = activity;
+                self.wanted_profile = profile;
+                self.pending = true;
+                self.active = true;
+                if self.ready {
+                    self.flush();
+                } else if self.conn.is_none() && !self.refused {
+                    self.connect();
+                }
+            }
+            Command::SignedIn(told) => self.signed_in = Some(told),
+            Command::HoldsBack(asked) => self.holds_back = Some(asked),
+            Command::Settle(done) => {
+                let _ = done.send(());
+            }
+            Command::Stop(done) => {
+                self.stop();
+                let _ = done.send(());
+            }
+        }
+    }
+
+    /// How long until there is something to do without being told; none when nothing is.
     fn wait(&self, now: Instant) -> Option<Duration> {
         let look = match (&self.conn, self.ready) {
-            (None, _) => None,
-            (Some(_), false) => Some(LOOK_SOON),
-            (Some(_), true) => Some(LOOK),
+            (Some(_), false) if transport::LOOKED_AT => Some(LOOK_SOON),
+            (Some(_), true) if transport::LOOKED_AT => Some(LOOK),
+            _ => None,
         };
         let until = |at: Option<Instant>| at.map(|at| at.saturating_duration_since(now));
         let update = (self.ready && self.pending).then(|| self.update_wait(now));
@@ -250,6 +411,10 @@ impl Worker {
         if !self.ready || !self.pending {
             return;
         }
+        if self.withheld && self.wanted_profile {
+            self.pending = false;
+            return;
+        }
         let now = Instant::now();
         while self
             .sent
@@ -270,12 +435,13 @@ impl Worker {
     }
 
     fn send_activity(&mut self, activity: Option<Value>) -> bool {
-        self.nonce = random_id();
+        let nonce = random_id();
         let command = json!({
             "cmd": "SET_ACTIVITY",
             "args": {"pid": self.config.pid, "activity": activity},
-            "nonce": self.nonce,
+            "nonce": nonce,
         });
+        self.sent_nonce = Some(nonce);
         self.send(FRAME, &command)
     }
 
@@ -289,39 +455,43 @@ impl Worker {
         if self.ready {
             self.send_activity(None);
         }
-        self.disconnect();
-        self.wanted = None;
+        self.active = false;
         self.pending = false;
+        self.wanted = None;
         self.refused = false;
         self.lean = 0;
+        self.disconnect();
+        // Swift: a retry already waiting stays, and does nothing unless a card is wanted again by then. Without it
+        // the thread sleeps until told.
         self.retry_at = None;
-        self.misses = 0;
+        self.absent = false;
     }
 
     fn connect(&mut self) {
-        self.retry_at = None;
-        for path in self.config.paths.clone() {
-            let Ok(conn) = Conn::open(&path) else {
+        if !self.active || self.conn.is_some() {
+            return;
+        }
+        self.status.attempts.fetch_add(1, Ordering::Relaxed);
+        for at in 0..self.config.paths.len() {
+            let Ok(conn) = Conn::open(&self.config.paths[at]) else {
                 continue;
             };
             self.conn = Some(conn);
             self.reader = FrameReader::default();
+            self.ready = false;
             let hello = json!({"v": 1, "client_id": self.config.app_id});
             if self.send(HANDSHAKE, &hello) {
-                // Discord answers with READY; one that doesn't within a few seconds is not usable.
                 self.handshake_by = Some(Instant::now() + HANDSHAKE_TIMEOUT);
-                self.misses = 0;
+                self.absent = false;
                 return;
             }
             self.disconnect();
         }
-        if self.misses == 0 {
+        if !self.absent {
             (self.note)("Discord is not running; looking again until it is");
         }
-        self.misses += 1;
-        // 5, 10, 20, then every 30 seconds.
-        let wait = self.config.retry / 6 * (1 << (self.misses - 1).min(3));
-        self.retry_at = Some(Instant::now() + wait.min(self.config.retry));
+        self.absent = true;
+        self.schedule_retry(false);
     }
 
     fn read(&mut self) {
@@ -347,16 +517,18 @@ impl Worker {
     fn take(&mut self, opcode: u32, body: &[u8]) {
         let message: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
         match opcode {
+            // Discord's ping is answered, or it hangs up.
             PING => {
-                let answer = if message.is_null() {
-                    json!({})
-                } else {
+                let answer = if message.is_object() || message.is_array() {
                     message
+                } else {
+                    json!({})
                 };
                 self.send(PONG, &answer);
             }
             CLOSE => {
                 let code = message["code"].as_i64();
+                self.answered(format!("closed_{}", number(code)));
                 (self.note)(&format!(
                     "Discord closed the connection: {}",
                     describe(&message)
@@ -365,58 +537,108 @@ impl Worker {
                 if matches!(code, Some(4000 | 4004 | 4005)) {
                     self.refused = true;
                 }
-                let longer = if code == Some(4002) { 10 } else { 1 };
-                self.drop_and_retry(self.config.retry * longer);
+                self.disconnect();
+                self.schedule_retry(code == Some(4002));
             }
-            FRAME if message["evt"] == "READY" => {
-                (self.note)("connected to Discord");
-                self.handshake_by = None;
-                self.ready = true;
-                self.pending = true;
-                self.lean = 0;
-            }
-            FRAME if message["cmd"] == "SET_ACTIVITY" => {
-                if message["evt"] != "ERROR" {
-                    (self.note)(match self.lean {
-                        0 => "Discord took the card",
-                        _ => "Discord took the leaner card",
-                    });
-                    return;
-                }
-                (self.note)(&format!(
-                    "Discord refused the card: {}",
-                    describe(&message["data"])
-                ));
-                // The card that was refused, sent again leaner (a card taken down needs nothing).
-                if message["nonce"] == self.nonce.as_str() && self.wanted.is_some() && self.lean < 2
-                {
-                    self.lean += 1;
-                    self.pending = true;
-                }
-            }
+            FRAME if message["evt"] == "READY" => self.welcomed(&message),
+            FRAME if message["cmd"] == "SET_ACTIVITY" => self.answer(&message),
             _ => {}
+        }
+    }
+
+    /// READY: Discord is there, and says whose it is.
+    fn welcomed(&mut self, message: &Value) {
+        (self.note)("connected to Discord");
+        self.handshake_by = None;
+        self.ready = true;
+        self.pending = true;
+        self.lean = 0;
+        let account = message["data"]["user"]["id"]
+            .as_str()
+            .map(|id| scrambled(&self.config.salt, id));
+        // The answer first, so whoever sees the connection sees its answer too.
+        self.answered("ready".into());
+        self.status.connected.store(true, Ordering::Relaxed);
+        if let Some(told) = &self.signed_in {
+            told(account.as_deref());
+        }
+        // Another account than the profile's never gets a card with the profile, whenever it was built.
+        self.withheld = self
+            .holds_back
+            .as_ref()
+            .is_some_and(|asked| asked(account.as_deref()));
+        self.flush();
+    }
+
+    /// Discord answers each card: taken, or refused with an error.
+    fn answer(&mut self, message: &Value) {
+        let taken = message["evt"] != "ERROR";
+        if taken {
+            self.answered(match self.lean {
+                0 => "accepted".into(),
+                lean => format!("accepted_lean_{lean}"),
+            });
+            self.status.accepted.store(true, Ordering::Relaxed);
+            (self.note)(match self.lean {
+                0 => "Discord took the card",
+                _ => "Discord took the leaner card",
+            });
+            return;
+        }
+        self.answered(format!(
+            "refused_{}",
+            number(message["data"]["code"].as_i64())
+        ));
+        self.status.accepted.store(false, Ordering::Relaxed);
+        (self.note)(&format!(
+            "Discord refused the card: {}",
+            describe(&message["data"])
+        ));
+        // The card that was refused, sent again leaner (a card taken down needs nothing).
+        if message["nonce"].as_str() == self.sent_nonce.as_deref()
+            && self.wanted.is_some()
+            && self.lean < 2
+        {
+            self.lean += 1;
+            self.pending = true;
+            self.flush();
+        }
+    }
+
+    fn answered(&self, text: String) {
+        if let Ok(mut answer) = self.status.answer.lock() {
+            *answer = Some(text);
         }
     }
 
     /// The connection broke.
     fn lost(&mut self) {
         (self.note)("lost the connection to Discord");
-        self.drop_and_retry(self.config.retry);
-    }
-
-    fn drop_and_retry(&mut self, wait: Duration) {
         self.disconnect();
-        if !self.refused && self.wanted.is_some() {
-            self.pending = true;
-            self.retry_at = Some(Instant::now() + wait);
-        }
+        self.schedule_retry(false);
     }
 
     fn disconnect(&mut self) {
-        self.conn = None;
+        self.status.connected.store(false, Ordering::Relaxed);
+        self.status.accepted.store(false, Ordering::Relaxed);
         self.ready = false;
         self.handshake_by = None;
+        // Closed last: whoever sees it close sees the rest already so.
+        self.conn = None;
     }
+
+    fn schedule_retry(&mut self, longer: bool) {
+        if !self.active || self.retry_at.is_some() || self.refused {
+            return;
+        }
+        let wait = self.config.retry * if longer { 10 } else { 1 };
+        self.retry_at = Some(Instant::now() + wait);
+    }
+}
+
+/// A code for the support report.
+fn number(code: Option<i64>) -> String {
+    code.map_or_else(|| "unknown".into(), |code| code.to_string())
 }
 
 /// Discord's code and words for an error.
@@ -428,30 +650,20 @@ fn describe(error: &Value) -> String {
     )
 }
 
-/// No buttons, party or pictures, then the timer alone, so it still shows "Playing Overwatch".
-fn leaner(activity: &Value, step: u8) -> Value {
-    let mut card = activity.clone();
-    if let Some(fields) = card.as_object_mut() {
-        fields.retain(|key, _| match step {
-            0 => true,
-            1 => !matches!(key.as_str(), "buttons" | "party" | "assets"),
-            _ => matches!(key.as_str(), "type" | "timestamps"),
-        });
-    }
-    card
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Swift: DiscordPresenceTests.frames.
     #[test]
     fn frames_in_pieces_and_together() {
         let body = json!({"cmd": "SET_ACTIVITY"});
         let one = encode(FRAME, &body);
+        // 4-byte opcode, 4-byte length, both little-endian, then the JSON.
         assert_eq!(one[..4], [1, 0, 0, 0]);
         assert_eq!(one[4..8], [one.len() as u8 - 8, 0, 0, 0]);
         let mut reader = FrameReader::default();
+        // A frame in pieces, then two frames in one read.
         let mut got = Vec::new();
         for byte in &one {
             got.extend(reader.feed(&[*byte]).unwrap());
@@ -461,9 +673,55 @@ mod tests {
         let opcodes: Vec<u32> = reader.feed(&both).unwrap().iter().map(|f| f.0).collect();
         assert_eq!(opcodes, [PING, FRAME]);
         // Something that is not Discord speaking is cut off.
+        let mut bad = FrameReader::default();
+        assert_eq!(bad.feed(&[1, 0, 0, 0, 0, 0, 0, 0x7f]), Err(NotDiscord));
+        assert_eq!(bad.feed(&[]), Ok(vec![]));
+    }
+
+    /// The account READY names comes out scrambled, the same each time, never the id itself.
+    #[test]
+    fn an_account_is_scrambled() {
+        let salt = new_salt();
+        assert_eq!(salt.len(), 36);
+        assert_eq!(salt, salt.to_uppercase());
+        assert_ne!(salt, new_salt());
+        let account = scrambled(&salt, "123456789012345678");
+        assert_eq!(account, scrambled(&salt, "123456789012345678"));
+        assert_ne!(account, scrambled(&salt, "123456789012345679"));
+        assert_ne!(account, scrambled(&new_salt(), "123456789012345678"));
+        assert!(!account.contains("123456789"));
+        assert_eq!(account.len(), 24);
+        // As Swift has it: SHA-256 of the salt then the id, its first twelve bytes in hex.
         assert_eq!(
-            FrameReader::default().feed(&[1, 0, 0, 0, 0, 0, 0, 0x7f]),
-            Err(NotDiscord)
+            scrambled("E621E1F8-C36C-495A-93FC-0C247A3E6E5F", "123456789012345678"),
+            "974721ed398b33d9bd2d9eb0"
         );
+        assert_eq!(scrambled("", "abc"), "ba7816bf8f01cfea414140de");
+    }
+
+    /// Safe from any thread.
+    #[test]
+    fn the_connection_is_anyones_to_use() {
+        fn shared<T: Send + Sync>() {}
+        shared::<DiscordIpc>();
+    }
+
+    #[test]
+    fn leaner_and_leaner() {
+        let card = json!({"type": 0, "details": "In Menus", "state": "x", "timestamps": {"start": 1},
+                          "assets": {"small_image": "https://x/b.png"}, "party": {"id": "ab", "size": [2, 5]},
+                          "buttons": [{"label": "Profile", "url": "https://x"}]});
+        assert_eq!(leaner(&card, 0), card);
+        assert_eq!(
+            leaner(&card, 1),
+            json!({"type": 0, "details": "In Menus", "state": "x", "timestamps": {"start": 1}})
+        );
+        for step in [2, 3] {
+            assert_eq!(
+                leaner(&card, step),
+                json!({"type": 0, "timestamps": {"start": 1}})
+            );
+        }
+        assert_eq!(leaner(&Value::Null, 2), Value::Null);
     }
 }
