@@ -3,6 +3,7 @@
 
 pub mod battletag;
 pub mod history;
+pub mod history_store;
 pub mod model;
 pub mod overfast;
 pub mod profile;
