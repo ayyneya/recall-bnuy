@@ -14,6 +14,7 @@ pub fn take(gl: &Arc<glow::Context>, options: &Options, view: &mut View) -> Resu
     let path = options.shot.as_ref().ok_or("no file to write")?;
     let ctx = egui::Context::default();
     fonts::install(&ctx, options.inter);
+    fonts::follow(&ctx, view.theme.dark);
     let size = [
         (SIZE.x * options.scale).round() as u32,
         (SIZE.y * options.scale).round() as u32,

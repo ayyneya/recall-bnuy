@@ -174,17 +174,21 @@ impl View {
 
     fn ground(&self, pen: &Pen, all: Rect) {
         pen.fill(all, 0.0, self.theme.ground());
-        let light = pen.clipped(rect(10.0, 0.0, 520.0, 210.0));
-        for (center, radius, color, strength) in [
+        // Two soft lights, laid on the ground here: as sheets of their own, faint as they are, each would be rounded to
+        // a few steps of colour that show as rings.
+        let lights = [
             (pos2(228.4, 0.0), 213.2, theme::PICK, 0.13),
             (pos2(332.4, 25.2), 239.4, theme::rgb(255, 92, 138), 0.08),
-        ] {
-            light.radial(
-                center,
-                Vec2::splat(radius),
-                &[(0.0, alpha(color, strength)), (1.0, alpha(color, 0.0))],
-            );
-        }
+        ];
+        pen.shaded(rect(10.0, 0.0, 520.0, 210.0), 10.0, |at| {
+            lights.iter().fold(
+                self.theme.ground(),
+                |under, (center, radius, color, most)| {
+                    let near = (1.0 - at.distance(*center) / radius).max(0.0);
+                    theme::mix(under, *color, most * near)
+                },
+            )
+        });
     }
 
     /// A link in the breadcrumb or a panel; its width.
@@ -480,10 +484,9 @@ impl View {
         let pen = &pen.themed(th);
         let cover = th.cover();
         // Lightest in the middle, out to the stage's edges, the same past them.
-        let half = stage.size() / 2.0;
-        pen.radial(
-            stage.center(),
-            half,
+        pen.fill_from_middle(
+            stage,
+            20.0,
             &[
                 (0.0, alpha(cover, 0.7)),
                 (0.7, alpha(cover, 0.72)),

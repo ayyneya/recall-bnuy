@@ -4,6 +4,8 @@
 //!   ow-presence-window [--light|--dark] [--page discord|customize] [--stage-light] [--inter] [--reduce-motion]
 //!   ow-presence-window --shot <file.png> --page discord|customize --light|--dark --scale 1|2
 //!   ow-presence-window --measure
+//!
+//! For pictures of the other states: --level basic|live|full|customize, --off, --phone.
 
 mod art;
 mod draw;
@@ -29,6 +31,8 @@ pub struct Options {
     pub page: Page,
     pub level: PresenceLevel,
     pub off: bool,
+    /// Customize with the phone's card.
+    pub phone: bool,
     pub stage_follows: bool,
     pub inter: bool,
     pub reduce_motion: bool,
@@ -43,6 +47,7 @@ fn options() -> Result<Options, String> {
         page: Page::Discord,
         level: PresenceLevel::STANDARD,
         off: false,
+        phone: false,
         stage_follows: false,
         inter: false,
         reduce_motion: false,
@@ -60,6 +65,7 @@ fn options() -> Result<Options, String> {
             "--inter" => options.inter = true,
             "--reduce-motion" => options.reduce_motion = true,
             "--off" => options.off = true,
+            "--phone" => options.phone = true,
             "--measure" => options.measure = true,
             "--shot" => options.shot = Some(value()?.into()),
             "--page" => {

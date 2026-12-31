@@ -150,6 +150,53 @@ impl<'a> Pen<'a> {
         }
     }
 
+    /// A rounded box in light from its middle: `stops` by the distance, 1 at the middle of its sides.
+    pub fn fill_from_middle(&self, rect: Rect, r: f32, stops: &[(f32, Color32)]) {
+        const RINGS: u32 = 16;
+        let edge = rounded(rect, [r; 4]);
+        let mut around = Vec::new();
+        for (index, from) in edge.iter().enumerate() {
+            let to = edge[(index + 1) % edge.len()];
+            let parts = (from.distance(to) / 12.0).ceil().max(1.0) as u32;
+            for part in 0..parts {
+                around.push(from.lerp(to, part as f32 / parts as f32));
+            }
+        }
+        let (middle, half) = (rect.center(), rect.size() / 2.0);
+        // The last ring fades over the edge's own pixel.
+        let soft = 0.5 / self.p.pixels_per_point();
+        let mut mesh = Mesh::default();
+        mesh.colored_vertex(middle + self.at, at(stops, 0.0));
+        for ring in 1..=RINGS + 1 {
+            for point in &around {
+                let out = *point - middle;
+                let away = out.normalized() * soft;
+                let from_middle = if ring > RINGS {
+                    out + away
+                } else {
+                    (out - away) * (ring as f32 / RINGS as f32)
+                };
+                let color = if ring > RINGS {
+                    Color32::TRANSPARENT
+                } else {
+                    at(stops, (from_middle / half).length())
+                };
+                mesh.colored_vertex(middle + self.at + from_middle, color);
+            }
+        }
+        let count = around.len() as u32;
+        for step in 0..count {
+            let next = (step + 1) % count;
+            mesh.add_triangle(0, 1 + step, 1 + next);
+            for ring in 0..RINGS {
+                let (near, far) = (1 + ring * count, 1 + (ring + 1) * count);
+                mesh.add_triangle(near + step, near + next, far + step);
+                mesh.add_triangle(near + next, far + next, far + step);
+            }
+        }
+        self.p.add(mesh);
+    }
+
     /// A line inside the edge.
     pub fn border(&self, rect: Rect, r: f32, width: f32, color: Color32) {
         self.p.add(PathShape {
@@ -219,6 +266,28 @@ impl<'a> Pen<'a> {
                 let i = row * wide + column;
                 mesh.add_triangle(i, i + 1, i + wide);
                 mesh.add_triangle(i + 1, i + wide + 1, i + wide);
+            }
+        }
+        self.p.add(mesh);
+    }
+
+    /// A sheet whose colour is worked out every `step` points and runs evenly between.
+    pub fn shaded(&self, sheet: Rect, step: f32, color: impl Fn(Pos2) -> Color32) {
+        let mut mesh = Mesh::default();
+        let across = (sheet.width() / step).round() as u32;
+        let down = (sheet.height() / step).round() as u32;
+        for y in 0..=down {
+            for x in 0..=across {
+                let at = sheet.min + vec2(x as f32, y as f32) * step;
+                mesh.colored_vertex(at + self.at, color(at));
+            }
+        }
+        for y in 0..down {
+            for x in 0..across {
+                let a = y * (across + 1) + x;
+                let b = a + across + 1;
+                mesh.add_triangle(a, a + 1, b);
+                mesh.add_triangle(a + 1, b + 1, b);
             }
         }
         self.p.add(mesh);
@@ -301,7 +370,7 @@ impl<'a> Pen<'a> {
     // Text
 
     pub fn width(&self, text: &str, set: Type) -> f32 {
-        width(&set.galley(&self.p, text), set)
+        width(&set.galley(&self.p, text))
     }
 
     /// Text from `x`, its line's top at `top` (a CSS line height, or the font's own); its width.
@@ -315,7 +384,7 @@ impl<'a> Pen<'a> {
         color: Color32,
     ) -> f32 {
         let galley = set.galley(&self.p, text);
-        let width = width(&galley, set);
+        let width = width(&galley);
         let baseline = top + set.line(line).1;
         self.place(x, baseline, galley, color, 1.0);
         width
@@ -409,7 +478,7 @@ impl<'a> Pen<'a> {
         brighter: f32,
     ) -> f32 {
         let mut galley = (*set.galley(&self.p, text)).clone();
-        let width = width(&galley, set);
+        let width = width(&galley);
         for row in &mut galley.rows {
             let left = row.pos.x;
             for vertex in &mut Arc::make_mut(&mut row.row).visuals.mesh.vertices {
@@ -520,9 +589,8 @@ impl<'a> Pen<'a> {
     }
 }
 
-fn width(galley: &Galley, set: Type) -> f32 {
-    // The last letter's own spacing isn't part of the width to centre by, but SwiftUI counts it too.
-    let _ = set;
+fn width(galley: &Galley) -> f32 {
+    // With the last letter's own spacing, as SwiftUI counts it.
     galley.rows.first().map_or(0.0, |row| {
         row.row
             .glyphs

@@ -65,6 +65,9 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                 view.model.level = options.level;
                 view.level_from = options.level;
                 view.motion.still.set(options.reduce_motion);
+                if options.phone {
+                    view.model.device = crate::model::Device::Phone;
+                }
                 if options.off {
                     view.set_power(false, now_millis());
                 }
@@ -122,6 +125,8 @@ impl eframe::App for App {
         {
             self.view.theme = Theme { dark };
         }
+
+        fonts::follow(&ctx, self.view.theme.dark);
 
         let now = now_millis();
         self.view.motion.begin(time, live);

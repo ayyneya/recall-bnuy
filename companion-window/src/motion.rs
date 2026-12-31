@@ -8,7 +8,6 @@ use std::f64::consts::PI;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ease {
     Linear,
-    OutQuad,
     OutCubic,
     Spring,
     OutElastic,
@@ -27,7 +26,6 @@ impl Ease {
         let t = t.clamp(0.0, 1.0);
         match self {
             Self::Linear => t,
-            Self::OutQuad => 1.0 - (1.0 - t) * (1.0 - t),
             Self::OutCubic => 1.0 - (1.0 - t).powi(3),
             Self::Spring => {
                 if t >= 1.0 {
@@ -174,14 +172,6 @@ impl Motion {
         self.busy.set(false);
     }
 
-    pub fn now(&self) -> f64 {
-        self.now.get()
-    }
-
-    pub fn live(&self) -> bool {
-        self.live.get()
-    }
-
     /// Whether anything asked for another frame.
     pub fn busy(&self) -> bool {
         self.busy.get()
@@ -253,7 +243,7 @@ impl Motion {
     pub fn endless(&self, which: Loop) -> f64 {
         if self.posed.get() || self.still.get() {
             return match which {
-                Loop::Ribbon => 2.02,
+                Loop::Ribbon => 2.1,
                 Loop::March | Loop::Nudge | Loop::Bob => 0.0,
                 Loop::Ping => 0.25,
             };

@@ -5,6 +5,7 @@ use eframe::egui::{
     epaint::{text::VariationCoords, FontColorTransferFunction},
     text::{LayoutJob, TextFormat, TextWrapping},
     Color32, Context, FontData, FontDefinitions, FontFamily, FontId, FontTweak, Galley, Painter,
+    Theme,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -64,16 +65,26 @@ const SF_TRACKING: [(f32, f32); 12] = [
     (24.0, 0.07),
 ];
 
-/// What brings Inter to SF Pro's widths, measured on Bunni's screenshots.
+/// What brings Inter to SF Pro's widths, measured on Bunni's screenshots: plain and medium, then semibold and bold.
 const INTER_TRACKING: [(f32, f32); 7] = [
-    (9.0, 0.0),
-    (11.0, 0.0),
+    (11.0, 0.02),
+    (11.5, 0.0),
     (12.0, 0.0),
-    (13.0, 0.0),
+    (12.5, -0.06),
+    (13.0, -0.04),
     (14.0, 0.0),
-    (15.0, 0.0),
-    (24.0, 0.0),
+    (24.0, -0.1),
 ];
+const INTER_BOLD: [(f32, f32); 6] = [
+    (9.5, 0.25),
+    (11.0, 0.14),
+    (12.0, 0.07),
+    (12.5, 0.04),
+    (14.0, 0.08),
+    (24.0, -0.1),
+];
+/// Inter's letters sit this much higher about a line's middle than SF Pro's, in parts of the size.
+const INTER_DROP: f32 = 0.022;
 
 fn table(table: &[(f32, f32)], size: f32) -> f32 {
     let next = table
@@ -97,6 +108,7 @@ impl Type {
             + match self.face {
                 Face::Card => 0.0,
                 Face::Ui if MAC.load(Ordering::Relaxed) => table(&SF_TRACKING, self.size),
+                Face::Ui if self.weight >= 600.0 => table(&INTER_BOLD, self.size),
                 Face::Ui => table(&INTER_TRACKING, self.size),
             }
     }
@@ -112,7 +124,15 @@ impl Type {
         let half = |x: f32| (x * 2.0).round() / 2.0;
         let (up, down) = (half(up * self.size), half(down * self.size));
         let height = height.unwrap_or(up + down);
-        (height, up + (height - up - down + 0.001).floor() / 2.0)
+        let drop = if self.face == Face::Ui && !MAC.load(Ordering::Relaxed) {
+            INTER_DROP * self.size
+        } else {
+            0.0
+        };
+        (
+            height,
+            up + (height - up - down + 0.001).floor() / 2.0 + drop,
+        )
     }
 
     pub fn galley(self, painter: &Painter, text: &str) -> Arc<Galley> {
@@ -182,12 +202,20 @@ pub fn install(ctx: &Context, inter: bool) {
         .families
         .insert(FontFamily::Monospace, vec!["noto".into()]);
     ctx.set_fonts(fonts);
-    ctx.all_styles_mut(|style| {
-        style.visuals.text_options.font_hinting = false;
-        style.visuals.text_options.color_transfer_function = FontColorTransferFunction::Off;
-    });
+    // The Mac draws letters a little heavier than their outlines, light ones on dark more so.
+    for (theme, heavier) in [(Theme::Light, 0.65), (Theme::Dark, 0.42)] {
+        ctx.style_mut_of(theme, |style| {
+            style.visuals.text_options.font_hinting = false;
+            style.visuals.text_options.color_transfer_function =
+                FontColorTransferFunction::Gamma(heavier);
+        });
+    }
 }
 
-pub fn is_mac_font() -> bool {
-    MAC.load(Ordering::Relaxed)
+/// Which of the two weights of drawing the page wants.
+pub fn follow(ctx: &Context, dark: bool) {
+    let theme = if dark { Theme::Dark } else { Theme::Light };
+    if ctx.theme() != theme {
+        ctx.set_theme(theme);
+    }
 }
