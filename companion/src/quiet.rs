@@ -31,6 +31,13 @@ pub fn thread() {
     join(&QUIET);
 }
 
+/// The program is about to be ended by the system and has seconds to take the card down and keep the run: on Windows
+/// a process below normal waits for as long as others keep every core busy, so there it gets its priority back.
+#[cfg(windows)]
+pub fn hurry() {
+    os::hurry();
+}
+
 fn begin(quiet: &AtomicBool) {
     quiet.store(true, Ordering::Relaxed);
     os::program();
@@ -91,6 +98,7 @@ mod os {
 
 #[cfg(windows)]
 mod os {
+    use std::sync::atomic::{AtomicU32, Ordering};
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetPriorityClass, ProcessPowerThrottling, SetPriorityClass,
         SetProcessInformation, ABOVE_NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS,
@@ -111,29 +119,52 @@ mod os {
         )
     }
 
+    /// The class the process had, when `program` lowered it; 0 when it didn't.
+    static LOWERED_FROM: AtomicU32 = AtomicU32::new(0);
+
     /// Both are the whole process's, for every thread it has and will have.
     pub fn program() {
         // Windows is told that the speed this process runs at is for it to hold down (EcoQoS).
+        sparing(PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
+        // SAFETY: GetCurrentProcess answers with a handle that is always good and never to be closed; the others
+        // take it and numbers.
+        unsafe {
+            let this = GetCurrentProcess();
+            let class = GetPriorityClass(this);
+            if above(class) && SetPriorityClass(this, BELOW_NORMAL_PRIORITY_CLASS) != 0 {
+                LOWERED_FROM.store(class, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// What `program` took is given back; a class it left alone stays.
+    pub fn hurry() {
+        sparing(0);
+        let class = LOWERED_FROM.swap(0, Ordering::Relaxed);
+        if class != 0 {
+            // SAFETY: as in `program`.
+            unsafe {
+                SetPriorityClass(GetCurrentProcess(), class);
+            }
+        }
+    }
+
+    /// Whether Windows is to hold the process's speed down: the setting's bit, or 0.
+    fn sparing(state: u32) {
         let sparing = PROCESS_POWER_THROTTLING_STATE {
             Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
             ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-            StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: state,
         };
-        // SAFETY: GetCurrentProcess answers with a handle that is always good and never to be closed. The second
-        // call reads `sparing`, a local that outlives it, for exactly the size given; the others take the handle
-        // and numbers. A Windows too old to know the first setting refuses it, and what the setting calls answer
-        // is not needed.
+        // SAFETY: the call reads `sparing`, a local that outlives it, for exactly the size given; the handle is
+        // always good. A Windows too old to know the setting refuses it, and what it answers is not needed.
         unsafe {
-            let this = GetCurrentProcess();
             SetProcessInformation(
-                this,
+                GetCurrentProcess(),
                 ProcessPowerThrottling,
                 std::ptr::from_ref(&sparing).cast(),
                 std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
             );
-            if above(GetPriorityClass(this)) {
-                SetPriorityClass(this, BELOW_NORMAL_PRIORITY_CLASS);
-            }
         }
     }
 
@@ -292,6 +323,8 @@ mod tests {
 
         /// The tests are one process: given back what it had, and its speed left to Windows again.
         pub fn undo(before: Option<i64>) {
+            crate::quiet::hurry();
+            assert_eq!(priority(), before, "hurried: as it was");
             let unsparing = PROCESS_POWER_THROTTLING_STATE {
                 Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
                 ControlMask: 0,

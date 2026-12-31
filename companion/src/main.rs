@@ -228,6 +228,7 @@ mod console {
     /// Called by Windows on a thread of its own.
     unsafe extern "system" fn handler(event: u32) -> BOOL {
         let quit = || {
+            ow_presence::quiet::hurry();
             if let Some(remote) = REMOTE.get() {
                 remote.send(Command::Quit);
             }

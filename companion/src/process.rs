@@ -109,7 +109,8 @@ fn newest(games: impl Iterator<Item = Seen>) -> Option<Seen> {
 
 /// On Linux the list is /proc itself, read directly: of each process its `stat` (name, state, flags, start) and its
 /// `cmdline`, each with one open, one read and one close, into buffers kept from one process to the next. Nothing
-/// is remembered of any process between looks, and the environment is read of the found game alone.
+/// is remembered of any process between looks but the name the game was found under, and the environment is read of
+/// the found game alone.
 ///
 /// The list used to be read through the sysinfo crate (the tests still do, to compare: `was`), which read three
 /// files of every process with some twenty calls, and kept a record of each for as long as it ran. What comes out
@@ -117,7 +118,9 @@ fn newest(games: impl Iterator<Item = Seen>) -> Option<Seen> {
 /// not what the system says at that moment, this is what was chosen, for a game that runs under Wine:
 /// - The name is the one the process has now. sysinfo kept the name it first saw under a pid for as long as that
 ///   process lived; Wine's loader takes the Windows program's name a moment after it starts, and a launcher that
-///   turns into Wine keeps its pid.
+///   turns into Wine keeps its pid. The followed game goes by the name it was found under as well, as it did with
+///   sysinfo: Proton's loader is found as "wine64 steam.exe Overwatch.exe" and then calls itself steam.exe, and
+///   letting go of it there would take the card down in the middle of a start.
 /// - A command line that reads empty is empty, except the followed game's (`one`), where it changes nothing, which
 ///   is what sysinfo's keeping of the last one came to: a game that is closing gives its memory back before it is
 ///   gone, and is the game until then.
@@ -155,6 +158,9 @@ mod os {
         told: Vec<u8>,
         /// How many more times this look may wait for a process that is being started.
         waits: u32,
+        /// The games of the look under way, each with its name, and the name the found one had.
+        names: Vec<(u32, Vec<u8>)>,
+        found_as: Vec<u8>,
     }
 
     impl Processes {
@@ -168,6 +174,8 @@ mod os {
                 stat: vec![0; LINE],
                 told: vec![0; KEPT],
                 waits: 0,
+                names: Vec::new(),
+                found_as: Vec::new(),
             })
         }
 
@@ -179,16 +187,26 @@ mod os {
         pub fn all(&mut self) -> Option<Seen> {
             // A /proc that can't be listed shows no game.
             let processes = std::fs::read_dir("/proc").ok()?;
-            self.waits = WAITS;
-            let found = newest(processes.filter_map(|process| {
+            self.among(processes.filter_map(|process| {
                 let process = process.ok()?;
                 // A process is a folder named by its number; the type comes with the name, without another call.
                 if !process.file_type().is_ok_and(|kind| kind.is_dir()) {
                     return None;
                 }
-                let pid = linux::number(process.file_name().as_bytes())?;
-                self.read(u32::try_from(pid).ok()?, false)
-            }));
+                u32::try_from(linux::number(process.file_name().as_bytes())?).ok()
+            }))
+        }
+
+        /// The game among these processes, whose name is kept for as long as it's followed.
+        pub fn among(&mut self, pids: impl Iterator<Item = u32>) -> Option<Seen> {
+            self.waits = WAITS;
+            self.names.clear();
+            let found = newest(pids.filter_map(|pid| self.read(pid, false)));
+            let mut names = std::mem::take(&mut self.names).into_iter();
+            self.found_as = found
+                .and_then(|seen| names.find(|(pid, _)| *pid == seen.pid))
+                .map(|(_, name)| name)
+                .unwrap_or_default();
             self.rest();
             found
         }
@@ -236,8 +254,15 @@ mod os {
                     std::thread::sleep(WAIT);
                     continue;
                 }
-                let game = (followed && none) || is_game(stat.name, command, usize::MAX);
-                return game.then(|| Seen {
+                let game = is_game(stat.name, command, usize::MAX)
+                    || (followed && (none || is_game(&self.found_as, command, usize::MAX)));
+                if !game {
+                    return None;
+                }
+                if !followed {
+                    self.names.push((pid, stat.name.to_vec()));
+                }
+                return Some(Seen {
                     pid,
                     started: linux::started(self.boot, self.tick, stat.start),
                 });
@@ -1967,6 +1992,56 @@ mod tests {
             assert_eq!(ended_was, None);
         }
         assert_eq!((gone, gone_was, gone_among_all), (None, None, false));
+    }
+
+    /// Proton's loader names the game among its arguments and then takes the name of the program it runs first
+    /// (steam.exe): found, it stays the game until it ends, as it did with sysinfo.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_followed_loader_that_changes_its_name_is_still_the_game() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let folder = std::env::temp_dir().join(format!("owp-loader-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // The shell under two other names stands in: a process's name is the file name it was started by.
+        let (loader, steam) = (folder.join("wine64"), folder.join("steam.exe"));
+        std::os::unix::fs::symlink("/bin/sh", &loader).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", &steam).unwrap();
+        let game = "/games/_retail_/Overwatch.exe";
+        // Waits for a line, becomes steam.exe with the game still among its arguments, waits for another.
+        let mut child = Command::new(&loader)
+            .args(["-c", r#"read a; exec "$1" -c 'read b' "$0""#, game])
+            .arg(&steam)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        let name = || std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+        let mut ours = os::Processes::new().unwrap();
+        let mut theirs = was::Processes::new().unwrap();
+        let found = ours.among([pid].into_iter());
+        theirs.all();
+        let was = theirs.one(pid);
+
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(b"\n").unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while name().trim() != "steam.exe" && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let renamed = name();
+        let (followed, followed_was) = (ours.one(pid), theirs.one(pid));
+        let (anew, after) = (ours.among([pid].into_iter()), ours.one(pid));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let gone = ours.one(pid);
+        let _ = std::fs::remove_dir_all(&folder);
+
+        assert_eq!(renamed.trim(), "steam.exe");
+        assert!(found.is_some_and(|seen| seen.pid == pid), "found as wine64");
+        assert_eq!((was, followed, followed_was), (found, found, found));
+        // Never found as the loader, it is no game: that is only for the one followed.
+        assert_eq!((anew, after, gone), (None, None, None));
     }
 
     /// A game is found at the first look after it is started, however soon that look comes: on Linux a process has

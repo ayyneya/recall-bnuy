@@ -34,6 +34,8 @@ struct State {
     keep: bool,
     /// Some entries couldn't be read: a copy of the file is made before the first write.
     copy_first: bool,
+    /// The last write failed: what is in memory is not in the file yet.
+    unsaved: bool,
     /// Nothing is read or written from now on.
     closed: bool,
     /// The file was read since `current` last gave its memory back.
@@ -75,9 +77,10 @@ impl CareerHistoryStore {
         // Changed where it is when nobody else holds it, and copied only when someone does (who then keeps the
         // history as it was). For that the store lets go of its own hold, but only where the file tells the same
         // history again: should `change` stop in the middle, what it left half changed is dropped and the file is
-        // read at the next look. A store without a file to write (none, or one it may not write over) keeps its
-        // hold, so the change is made on a copy, and one that stops leaves the history as it was.
-        if self.path.is_some() && !state.keep {
+        // read at the next look. A store without a file to write (none, or one it may not write over), or whose last
+        // write failed, keeps its hold, so the change is made on a copy, and one that stops leaves the history as
+        // it was.
+        if self.path.is_some() && !state.keep && !state.unsaved {
             state.history = None;
         }
         let history = Arc::make_mut(&mut value);
@@ -93,7 +96,8 @@ impl CareerHistoryStore {
             copy_beside(path);
             state.copy_first = false;
         }
-        if write(path, &value) {
+        state.unsaved = !write(path, &value);
+        if !state.unsaved {
             state.stamp = Some(Stamp::of(path));
         }
     }
@@ -107,6 +111,7 @@ impl CareerHistoryStore {
         state.history = Some(Arc::default());
         state.keep = false;
         state.copy_first = false;
+        state.unsaved = false;
         if let Some(path) = &self.path {
             let _ = fs::remove_file(path);
             let _ = fs::remove_file(aside(path));
@@ -141,6 +146,7 @@ impl CareerHistoryStore {
         let mut value = CareerHistory::default();
         state.keep = false;
         state.copy_first = false;
+        state.unsaved = false;
         match path.map(|path| (path, fs::read(path))) {
             Some((path, Ok(data))) => {
                 state.read = true;
@@ -1808,6 +1814,17 @@ mod tests {
         store.update(|history| history.looked = Some(START));
         assert_eq!(store.current().runs, was.runs);
         assert_eq!(open(&file).current().season, Some(25));
+        // After a write that failed: what only memory has stays.
+        store.state().unsaved = true;
+        store.state().history = Some(Arc::new(CareerHistory {
+            season: Some(26),
+            ..(*was).clone()
+        }));
+        stopped(&store);
+        assert_eq!(store.current().season, Some(26));
+        store.update(|history| history.looked = Some(START));
+        assert_eq!(open(&file).current().season, Some(26));
+        assert!(!store.state().unsaved);
         // In memory only: nothing half changed, nothing lost.
         let memory = CareerHistoryStore::new(None);
         memory.update(|history| history.ran(run_at(0, Some(2)), START));
