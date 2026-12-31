@@ -18,7 +18,8 @@ path = "src/main.rs"
 # "termination" also catches SIGTERM and SIGHUP, so the card comes down then too. A closed console window on Windows
 # is main.rs's own to answer: ctrlc answers it at once, and Windows then ends the program before the run is kept.
 ctrlc = { version = "3.5", features = ["termination"] }
-jiff = "1.1.1"
+# Without its reader for Android's zone file: a Mac and Linux have the usual folder, Windows gets the bundled zones.
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tz-fat", "tzdb-bundle-platform", "tzdb-zoneinfo", "perf-inline"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.3"
@@ -27,12 +28,23 @@ unicode-properties = "0.1.5"
 unicode-segmentation = "1.14.0"
 # The career profile's one outside call (OverFast), behind the "net" feature so the rest builds without a TLS stack.
 # rustls with ring: no OpenSSL to install, and only a C compiler to build. Whose certificates are trusted is chosen
-# in http.rs: the system's on a Mac and on Windows ("platform-verifier"), the bundled roots elsewhere.
+# in http.rs (`trusted`): the system's on a Mac and on Windows, the bundled roots elsewhere. Each system builds in only
+# its own, below; ureq panics at the first look-up if the two ever disagree.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
-ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "gzip"], optional = true }
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "gzip"], optional = true }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+ureq = { version = "3.6.1", default-features = false, features = ["platform-verifier"], optional = true }
+
+[target.'cfg(not(any(target_os = "macos", windows)))'.dependencies]
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-webpki-roots"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+# The tests ask with both kinds of certificates on every system.
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "gzip"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 # How the process list on a Mac and on Linux was read before the system was asked directly (process.rs): only the
@@ -45,3 +57,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 [features]
 default = ["net"]
 net = ["dep:ureq", "dep:rustls"]
+
+# Small, and nothing slower: a third off the program's size. A panicking thread must still not end the program (the run
+# is kept on the way out), so no panic = "abort".
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

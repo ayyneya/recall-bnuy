@@ -140,7 +140,10 @@ impl CareerProfile {
         let worker = core.clone();
         std::thread::Builder::new()
             .name("career-profile".into())
-            .spawn(move || worker.run(inbox))?;
+            .spawn(move || {
+                crate::quiet::thread();
+                worker.run(inbox)
+            })?;
         Ok(Self { core, commands })
     }
 
