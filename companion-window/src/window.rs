@@ -60,7 +60,10 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                             .map(|theme| theme == egui::Theme::Dark)
                     })
                     .unwrap_or(false);
-                let mut view = View::new(now_millis(), Theme { dark }, options.stage_follows);
+                let mut view = View::new(now_millis(), Theme { dark });
+                view.stage_follows = options.stage_follows;
+                view.whole_points = options.whole_points;
+                view.card_dark = options.card_dark;
                 view.model.page = options.page;
                 view.model.level = options.level;
                 view.level_from = options.level;

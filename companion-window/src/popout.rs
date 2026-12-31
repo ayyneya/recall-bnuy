@@ -13,6 +13,8 @@ use ow_presence::settings::PresenceLevel;
 use ow_presence::Millis;
 
 const WIDTH: f32 = 372.0;
+/// Added to the weight of the card's letters on dark.
+const DARK_HEAVIER: u16 = 30;
 
 /// Where each part of the card is.
 type Parts = Vec<(Slot, Rect)>;
@@ -102,9 +104,14 @@ impl View {
         let (banner, top) = (58.0 * homely, mix(10.0, 52.0, k));
         let high = banner + top + height + 10.0;
         let middle = stage.min.y + 34.0 * (1.0 - homely) / 2.0 + stage.height() / 2.0;
+        // On a whole step of the layout, as SwiftUI places it.
         let shell = rect(
             stage.center().x - WIDTH / 2.0,
-            middle - high / 2.0,
+            if (0.001..0.999).contains(&homely) {
+                middle - high / 2.0
+            } else {
+                pen.up(middle - high / 2.0)
+            },
             WIDTH,
             high,
         );
@@ -114,7 +121,14 @@ impl View {
             16.0,
             alpha(th.shadow(), 0.3),
         );
-        pen.fill(shell, 10.0, th.popout());
+        if banner > 12.0 {
+            // From under the banner, or its white shows as a hairline round the banner's corners.
+            let mut under = shell;
+            under.min.y += banner - 1.0;
+            pen.fill_corners(under, [0.0, 0.0, 10.0, 10.0], th.popout());
+        } else {
+            pen.fill(shell, 10.0, th.popout());
+        }
         if banner > 1.0 {
             let strip = rect(shell.min.x, shell.min.y, WIDTH, banner);
             pen.clipped(strip)
@@ -172,7 +186,9 @@ impl View {
 
         let (x, y) = (at.x + 98.0, at.y + 2.0);
         let (you, tag) = (face(18.0, 700), face(11.0, 400));
-        let wide = pen.text(x, y, "You", you, Some(22.0), th.title());
+        pen.text(x, y, "You", you, Some(22.0), th.title());
+        // Placed by the font's own width, not the layout's.
+        let wide = pen.own_width("You", you);
         let drop = you.line(Some(22.0)).1 - tag.line(Some(14.0)).1;
         pen.text(
             x + wide + 7.0,
@@ -195,6 +211,15 @@ impl View {
     /// The card's words and pictures, from its top left corner.
     fn parts(&self, pen: &Pen, card: &Card, cut: &Cut, at: Pos2, width: f32, now: Millis) -> Parts {
         let th = pen.th;
+        // The Mac thickens light letters on the dark card more than the window's one setting does; closer together, they
+        // stay as wide.
+        let face = |size: f32, weight: u16| {
+            if th.dark {
+                face(size, weight + DARK_HEAVIER).track(-0.0035 * size)
+            } else {
+                face(size, weight)
+            }
+        };
         let mut parts = Parts::new();
         // A level's new parts fade in one after another.
         let since = self.motion.running(("level", 0), 0.9);

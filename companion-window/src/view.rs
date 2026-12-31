@@ -26,6 +26,10 @@ pub struct View {
     pub theme: Theme,
     /// The stage in the page's own colours, as Bunni 1.6.7.2 had it in light mode; dark always since.
     pub stage_follows: bool,
+    /// Everything laid out on whole points, as Bunni's own screenshots are, rather than on the screen's pixels.
+    pub whole_points: bool,
+    /// The card in its dark colours on a light page too.
+    pub card_dark: bool,
     /// The level and the part the marks glide from.
     pub level_from: PresenceLevel,
     pub slot_from: Slot,
@@ -56,14 +60,16 @@ pub fn hit(ui: &Ui, pen: &Pen, key: Key, rect: Rect) -> Hit {
 }
 
 impl View {
-    pub fn new(opened: Millis, theme: Theme, stage_follows: bool) -> Self {
+    pub fn new(opened: Millis, theme: Theme) -> Self {
         Self {
             model: Model::new(opened),
             motion: Motion::default(),
             art: Art::new(),
             ribbon: theme::ribbon(),
             theme,
-            stage_follows,
+            stage_follows: false,
+            whole_points: false,
+            card_dark: false,
             level_from: PresenceLevel::STANDARD,
             slot_from: Slot::LineTwo,
             off_since: None,
@@ -78,6 +84,15 @@ impl View {
             self.theme
         } else {
             Theme::DARK
+        }
+    }
+
+    /// The colours of the pop-out and its card.
+    fn on_card(&self) -> Theme {
+        if self.card_dark {
+            Theme::DARK
+        } else {
+            self.theme
         }
     }
 
@@ -138,6 +153,11 @@ impl View {
             art: &art,
             th: self.theme,
             at: Vec2::ZERO,
+            grid: if self.whole_points {
+                1.0
+            } else {
+                ui.ctx().pixels_per_point()
+            },
         };
         self.ground(&pen, ui.max_rect().union(sheet));
 
@@ -291,6 +311,7 @@ impl View {
     }
 
     fn on_the_stage(&mut self, ui: &Ui, pen: &Pen, stage: Rect, homely: f32, now: Millis) {
+        let pen = &pen.themed(self.on_card());
         let phone = self.model.page == Page::Customize && self.model.device == Device::Phone;
         let shown = self.motion.toward(
             ("phone", 0),
@@ -470,7 +491,7 @@ impl View {
 
     /// The pop-out blurred by 18 points: its boxes as light spreads them (egui has no blur of what's drawn).
     fn blurred(&self, pen: &Pen, stage: Rect) {
-        let th = pen.th;
+        let th = self.on_card();
         let card = self.card;
         let shell = Rect::from_min_max(card.min - vec2(10.0, 110.0), card.max + vec2(10.0, 10.0))
             .intersect(stage);

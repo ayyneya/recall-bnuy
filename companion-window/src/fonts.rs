@@ -83,8 +83,10 @@ const INTER_BOLD: [(f32, f32); 6] = [
     (14.0, 0.08),
     (24.0, -0.1),
 ];
-/// Inter's letters sit this much higher about a line's middle than SF Pro's, in parts of the size.
-const INTER_DROP: f32 = 0.022;
+/// Inter's letters sit this much higher about a line's middle than SF Pro's, in parts of the size: a little more in a
+/// paragraph, where 11.5 points then go to the next half point as they do on Bunni's screenshots.
+const INTER_DROP: f32 = 0.021;
+const INTER_DROP_SET: f32 = 0.022;
 
 fn table(table: &[(f32, f32)], size: f32) -> f32 {
     let next = table
@@ -123,9 +125,10 @@ impl Type {
         };
         let half = |x: f32| (x * 2.0).round() / 2.0;
         let (up, down) = (half(up * self.size), half(down * self.size));
+        let set = height.is_some();
         let height = height.unwrap_or(up + down);
         let drop = if self.face == Face::Ui && !MAC.load(Ordering::Relaxed) {
-            INTER_DROP * self.size
+            self.size * if set { INTER_DROP_SET } else { INTER_DROP }
         } else {
             0.0
         };

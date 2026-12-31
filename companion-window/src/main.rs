@@ -6,6 +6,8 @@
 //!   ow-presence-window --measure
 //!
 //! For pictures of the other states: --level basic|live|full|customize, --off, --phone.
+//! To set beside Bunni 1.6.7.2's screenshots: --stage-light --whole-points (its stage followed the page then, and they
+//! are laid out on whole points). --card-dark: the card dark on a light page.
 
 mod art;
 mod draw;
@@ -34,6 +36,8 @@ pub struct Options {
     /// Customize with the phone's card.
     pub phone: bool,
     pub stage_follows: bool,
+    pub whole_points: bool,
+    pub card_dark: bool,
     pub inter: bool,
     pub reduce_motion: bool,
     pub scale: f32,
@@ -49,6 +53,8 @@ fn options() -> Result<Options, String> {
         off: false,
         phone: false,
         stage_follows: false,
+        whole_points: false,
+        card_dark: false,
         inter: false,
         reduce_motion: false,
         scale: 1.0,
@@ -62,6 +68,8 @@ fn options() -> Result<Options, String> {
             "--light" => options.dark = Some(false),
             "--dark" => options.dark = Some(true),
             "--stage-light" => options.stage_follows = true,
+            "--whole-points" => options.whole_points = true,
+            "--card-dark" => options.card_dark = true,
             "--inter" => options.inter = true,
             "--reduce-motion" => options.reduce_motion = true,
             "--off" => options.off = true,

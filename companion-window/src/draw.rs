@@ -95,6 +95,8 @@ pub struct Pen<'a> {
     pub th: Theme,
     /// Where everything is moved by (a page on its way in).
     pub at: Vec2,
+    /// The layout's steps in a point: the screen's pixels, or 1 (`--whole-points`).
+    pub grid: f32,
 }
 
 impl<'a> Pen<'a> {
@@ -129,6 +131,11 @@ impl<'a> Pen<'a> {
     /// To the nearest pixel.
     pub fn snap(&self, x: f32) -> f32 {
         (x * self.px()).round() / self.px()
+    }
+
+    /// Up to the layout's next step, as SwiftUI sizes text.
+    pub fn up(&self, x: f32) -> f32 {
+        (x * self.grid - 0.01).ceil() / self.grid
     }
 
     // Shapes
@@ -369,7 +376,13 @@ impl<'a> Pen<'a> {
 
     // Text
 
+    /// The width a text takes in a row.
     pub fn width(&self, text: &str, set: Type) -> f32 {
+        self.up(self.own_width(text, set))
+    }
+
+    /// A text's own width, as the font gives it.
+    pub fn own_width(&self, text: &str, set: Type) -> f32 {
         width(&set.galley(&self.p, text))
     }
 
@@ -384,7 +397,7 @@ impl<'a> Pen<'a> {
         color: Color32,
     ) -> f32 {
         let galley = set.galley(&self.p, text);
-        let width = width(&galley);
+        let width = self.up(width(&galley));
         let baseline = top + set.line(line).1;
         self.place(x, baseline, galley, color, 1.0);
         width
@@ -406,7 +419,8 @@ impl<'a> Pen<'a> {
         width
     }
 
-    /// Several lines, wrapped at `width`; how many.
+    /// Several lines, wrapped at `within`; how many. SwiftUI rounds each line's height up too, though not the whole
+    /// text's (Swift: ExactLines).
     #[allow(clippy::too_many_arguments)]
     pub fn paragraph(
         &self,
@@ -427,7 +441,7 @@ impl<'a> Pen<'a> {
             } else {
                 format!("{last} {word}")
             };
-            if last.is_empty() || self.width(&longer, set) <= within {
+            if last.is_empty() || self.own_width(&longer, set) <= within {
                 *last = longer;
             } else {
                 lines.push(word.to_owned());
@@ -439,7 +453,14 @@ impl<'a> Pen<'a> {
             } else {
                 x
             };
-            self.text(x, top + index as f32 * line, text, set, Some(line), color);
+            self.text(
+                x,
+                top + index as f32 * self.up(line),
+                text,
+                set,
+                Some(line),
+                color,
+            );
         }
         lines.len()
     }
@@ -494,7 +515,7 @@ impl<'a> Pen<'a> {
             Color32::WHITE,
             1.0,
         );
-        width
+        self.up(width)
     }
 
     // Pictures

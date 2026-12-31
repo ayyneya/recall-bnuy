@@ -133,7 +133,8 @@ impl View {
             };
             let mut after = 26.0;
             match slot {
-                Slot::Image => pen.picture(Picture::Game, tile.shrink(2.6)),
+                // 2.6 in Swift; the drawn stand-in fills its box, the real picture doesn't quite.
+                Slot::Image => pen.picture(Picture::Game, tile.shrink(3.0)),
                 Slot::Badge => {
                     let badge = Rect::from_center_size(pos2(x + 10.0, cy), Vec2::splat(20.0));
                     pen.circle(badge.center(), 10.0, th.stage());
@@ -447,8 +448,9 @@ impl View {
             th.bright(),
             on.max(f32::from(u8::from(hit.over))),
         );
+        // Half a point above the sums, as on Bunni's screenshots.
         pen.centered(
-            pos2(cx, top + 31.0 + high / 2.0),
+            pos2(cx, top + 30.5 + high / 2.0),
             topic.name,
             set,
             lit(words),
