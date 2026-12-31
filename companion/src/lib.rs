@@ -23,6 +23,10 @@ pub mod tracker;
 pub mod transport;
 pub mod words;
 
+/// The app's name where the card or a file says it (Swift: Brand.name). A working name: the real one isn't chosen yet,
+/// so nothing else spells it out.
+pub const APP_NAME: &str = "ow-presence";
+
 /// Milliseconds since 1970 (UTC), the log's own precision.
 pub type Millis = i64;
 
