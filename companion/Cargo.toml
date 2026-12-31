@@ -33,7 +33,10 @@ ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-pro
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-# The process list on a Mac and on Linux; Windows asks the system directly (process.rs).
+
+[target.'cfg(unix)'.dev-dependencies]
+# How the process list on a Mac and on Linux was read before the system was asked directly (process.rs): only the
+# tests use it now, to hold the new way to the old one's answers.
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [target.'cfg(windows)'.dependencies]
