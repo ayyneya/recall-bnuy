@@ -64,7 +64,9 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                 view.model.page = options.page;
                 view.model.level = options.level;
                 view.level_from = options.level;
-                view.motion.still.set(options.reduce_motion);
+                view.motion
+                    .still
+                    .set(options.reduce_motion || reduce_motion());
                 if options.phone {
                     view.model.device = crate::model::Device::Phone;
                 }
@@ -86,6 +88,8 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                 Ok(Box::new(App {
                     view,
                     dark: options.dark,
+                    still: options.reduce_motion,
+                    was_live: false,
                 }))
             }
         }),
@@ -103,9 +107,23 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The Mac's own Reduce Motion.
+#[cfg(target_os = "macos")]
+fn reduce_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn reduce_motion() -> bool {
+    false
+}
+
 struct App {
     view: View,
     dark: Option<bool>,
+    /// Asked for by `--reduce-motion`.
+    still: bool,
+    was_live: bool,
 }
 
 impl eframe::App for App {
@@ -118,6 +136,11 @@ impl eframe::App for App {
                 input.focused && input.viewport().visible().unwrap_or(true),
             )
         });
+        if live && !self.was_live {
+            // It may have been changed in System Settings meanwhile.
+            self.view.motion.still.set(self.still || reduce_motion());
+        }
+        self.was_live = live;
         self.follow(measure::scenario());
         if let Some(dark) = self
             .dark

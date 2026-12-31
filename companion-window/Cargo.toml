@@ -21,6 +21,8 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 memmap2 = "0.9"
+# Already in eframe's own tree; for the Mac's Reduce Motion.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSWorkspace"] }
 
 [build-dependencies]
 wuff = "0.2.10"

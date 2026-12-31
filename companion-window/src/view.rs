@@ -92,6 +92,7 @@ impl View {
             self.model.page = page;
             self.motion.begin_run(("page", 0));
             self.motion.begin_run(("picked", 0));
+            self.motion.begin_run(("outline-in", 0));
         }
     }
 
@@ -277,6 +278,9 @@ impl View {
         );
         if off < 1.0 {
             self.on_the_stage(ui, &inner.faded(1.0 - off), stage, homely, now);
+        } else if self.card == Rect::ZERO {
+            // Opened switched off: only to know where the card is.
+            self.on_the_stage(ui, &inner.faded(0.0), stage, homely, now);
         }
         if off > 0.0 {
             self.blurred(&inner.faded(off), stage);

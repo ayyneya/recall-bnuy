@@ -153,7 +153,7 @@ impl View {
         if home {
             self.marching(pen, place);
         } else {
-            self.picked(pen, &parts);
+            self.picked(pen, &parts, place.min, 0);
         }
     }
 
@@ -294,7 +294,8 @@ impl View {
     }
 
     /// The outline round the part being changed: it glides to another, then quiets down.
-    fn picked(&self, pen: &Pen, parts: &Parts) {
+    /// `card` is its top left corner: the outline glides from part to part, and simply goes along when the card moves.
+    fn picked(&self, pen: &Pen, parts: &Parts, card: Pos2, keys: usize) {
         let slot = self.model.slot;
         let Some((_, part)) = parts.iter().find(|part| part.0 == slot) else {
             return;
@@ -305,14 +306,23 @@ impl View {
             Slot::Badge => (Vec2::splat(4.0), part.height() / 2.0 + 4.0),
             _ => (Vec2::splat(4.0), 10.0),
         };
-        let to = part.expand2(pad);
+        let to = part.expand2(pad).translate(-card.to_vec2());
         let ease = Ease::Bezier(0.33, 1.0, 0.68, 1.0);
-        let go =
-            |index: usize, value: f32| self.motion.toward(("outline", index), value, 0.3, ease);
+        // As Customize opens it's there at once, fading in after a moment.
+        let opening = self.motion.running(("outline-in", 0), 0.36);
+        let go = |index: usize, value: f32| {
+            let key = ("outline", keys + index);
+            if opening.is_some() {
+                self.motion.place(key, value);
+            }
+            self.motion.toward(key, value, 0.3, ease)
+        };
         let around = Rect::from_min_max(
             pos2(go(0, to.min.x), go(1, to.min.y)),
             pos2(go(2, to.max.x), go(3, to.max.y)),
-        );
+        )
+        .translate(card.to_vec2());
+        let pen = &pen.faded(opening.map_or(1.0, |t| Ease::EASE_OUT.at((t - 0.1) / 0.26)) as f32);
         let quiet = self
             .motion
             .running(("picked", 0), 2.2)
@@ -497,6 +507,6 @@ impl View {
                 self.pick(*slot);
             }
         }
-        self.picked(pen, &parts);
+        self.picked(pen, &parts, place.min, 4);
     }
 }

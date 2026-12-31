@@ -1815,6 +1815,7 @@ dependencies = [
  "eframe",
  "libc",
  "memmap2",
+ "objc2-app-kit 0.3.2",
  "ow-presence",
  "png",
  "resvg",
