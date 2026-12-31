@@ -22,7 +22,7 @@ enum Output {
 impl Sink for Output {
     fn show(&mut self, activity: &Value) {
         match self {
-            Output::Discord(ipc) => ipc.set(activity.clone()),
+            Output::Discord(ipc) => ipc.set(Some(activity.clone()), false),
             Output::Print => print(activity),
         }
     }
@@ -80,10 +80,10 @@ fn run(options: Options) -> Result<(), String> {
     let sink = if options.dry_run {
         Output::Print
     } else {
-        Output::Discord(DiscordIpc::new(
-            Config::new(options.app_id, transport::default_paths()),
-            |note| eprintln!("{note}"),
-        ))
+        let config = Config::new(options.app_id, transport::default_paths());
+        let ipc = DiscordIpc::new(config, |note| eprintln!("{note}"))
+            .map_err(|e| format!("can't start talking to Discord: {e}"))?;
+        Output::Discord(ipc)
     };
     let (log, root) = (options.log, options.recall_root);
     let mut runner = Runner::new(

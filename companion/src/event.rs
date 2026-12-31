@@ -17,32 +17,38 @@ pub enum VoiceChannel {
 pub enum PresenceEvent {
     /// The log was started over (the game opened again) or replaced.
     Reset,
-    /// Team voice can join: the menus ("Auto-Join Enabled Flags 0000 -> 0005", bit 0x1).
+    /// Team voice can join: the menus ("Auto-Join Enabled Flags 0000 -> 0005", bit 0x1). Team Voice off (0004) never
+    /// claims them.
     VoiceReady(Millis),
-    /// Team voice can't any more, other flags still on: nothing more is claimed.
+    /// Team voice can't any more, other flags still on (the player turned Team Voice off): nothing more is claimed.
     VoiceOff(Millis),
     /// Every flag back to 0000, as the game closes (or the player turns all voice off).
     VoiceClosed(Millis),
-    /// Voice chat on or off as a whole ("Channel Enabled Flags 0000 -> 0005").
+    /// Voice chat on or off as a whole ("Channel Enabled Flags 0000 -> 0005"): with it on, a voice switched off isn't
+    /// the game closing.
     ChatEnabled(bool, Millis),
     /// The channel the game talks in changed; `None` is no channel.
     Channel(Option<VoiceChannel>, Millis),
-    /// Results: "Channel Enabled Flags 0005 -> 0007" opens match-wide chat.
+    /// Results: "Channel Enabled Flags 0005 -> 0007" opens match-wide chat, before the MATCH channel or while the
+    /// team's stays open.
     MatchOver(Millis),
     /// Match-wide chat closing ("0007 -> 0005"): the player left the game it was for.
     MatchChatClosed(Millis),
-    /// Another player joined voice ("MemberAdded … false"; the player's own says true).
+    /// Another player joined voice ("MemberAdded … false"; the player's own says true). A team arrives within
+    /// seconds; the Range and bots have none.
     Member {
         channel: String,
         who: String,
         time: Millis,
     },
+    /// A player left a voice channel ("MemberRemoved <channel> <id> <user@host> <id> 0").
     MemberLeft {
         channel: String,
         who: String,
         time: Millis,
     },
-    /// The game asks to join a channel ("Request join channel PARTY …").
+    /// The game asks to join a channel ("Request join channel PARTY …"); the members named after it are that
+    /// channel's. Swift: the kind may be none there, but no line reads as such (NONE is no channel to join).
     Joining {
         kind: VoiceChannel,
         id: String,
@@ -331,6 +337,7 @@ mod tests {
             ("NONE -> TEAM", Some(Team)),
             ("TEAM -> NONE", None),
             ("NONE -> PARTY", Some(Party)),
+            ("PARTY -> NONE", None),
             ("PARTY -> TEAM", Some(Team)),
             ("NONE -> MATCH", Some(Match)),
             ("NONE -> LOBBY", Some(Other)),
@@ -388,6 +395,17 @@ mod tests {
             })
         );
         assert_eq!(
+            parse("==[VC] Request join channel MATCH 1505404435 59baa613"),
+            Some(Joining {
+                kind: VoiceChannel::Match,
+                id: "1505404435".into(),
+                time: T
+            })
+        );
+        // No channel is none to join.
+        assert_eq!(parse("==[VC] Request join channel NONE 0 0"), None);
+        assert_eq!(parse("==[VC] Request join channel PARTY"), None);
+        assert_eq!(
             parse("==[VC] Join channel requested 9bd5d047 773141270 e5dca5ca@4a95b6d2"),
             None
         );
@@ -422,16 +440,22 @@ mod tests {
             parse("#=[VC] Auto-Join Enabled Flags 0000 -> 0005\r"),
             Some(VoiceReady(T))
         );
+        assert_eq!(
+            parse("==[VC] Notified Lobby of Active channel NONE -> TEAM\r"),
+            Some(Channel(Some(VoiceChannel::Team), T))
+        );
         for message in [
             "#=[VC] Auto-Join Enabled Flags 0005 -> 0007",
             "#=[VC] Auto-Join Enabled Flags 0000 -> 0000",
             "==[VC] OnJoinChannel NONE -> TEAM",
+            "==[VC] OnJoinChannel NONE -> PARTY",
             "==[VC] Notified Lobby of Active channel",
             "==[VC] JoinVoiceChannel() _?__95g==__?_ - PARTY - active = 1",
             "#=[VC] ChatSystem switching to new PARTY channel: _?__95g==__?_",
             "==[VC] Request login 0a1b2c",
             "#=[VC] ResponseMuteMember 7 0(0:0c0dc0)",
             "==[VC] Member identity updated 1f2e3d",
+            "#=[VC] MemberAdded 603564719 23f9aaaf 0d4cbeb2@4a95b6d2 22f891df true",
         ] {
             assert_eq!(parse(message), None, "{message}");
         }
