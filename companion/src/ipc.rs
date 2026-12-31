@@ -178,7 +178,10 @@ impl DiscordIpc {
         let worker = Worker::new(config, Box::new(note), status.clone());
         std::thread::Builder::new()
             .name("discord-ipc".into())
-            .spawn(move || worker.run(inbox, sleeper))?;
+            .spawn(move || {
+                crate::quiet::thread();
+                worker.run(inbox, sleeper)
+            })?;
         Ok(Self {
             commands,
             waker,

@@ -55,6 +55,8 @@ fn note(line: impl Display) {
 
 /// The program itself: runs until Ctrl-C, which takes the card down.
 fn run(options: RunOptions, paths: AppPaths) -> Result<(), String> {
+    // Before anything is started: the long run keeps out of the game's way (Swift: qos .utility).
+    ow_presence::quiet::program();
     let output = if options.dry_run {
         Output::Cards(Box::new(print))
     } else {

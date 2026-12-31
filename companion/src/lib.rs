@@ -13,6 +13,7 @@ pub mod locate;
 pub mod paths;
 pub mod presence;
 pub mod process;
+pub mod quiet;
 pub mod rules;
 
 pub mod settings;
