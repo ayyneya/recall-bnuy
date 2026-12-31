@@ -1,0 +1,42 @@
+//! Discord Rich Presence for Overwatch, on its own: finds the game, follows its log, tells Discord.
+//! Ported from Recall's Swift (app/Sources/Discord/DiscordPresence.swift), which is the reference.
+
+pub mod card;
+pub mod cli;
+pub mod event;
+pub mod ipc;
+pub mod locate;
+pub mod process;
+pub mod runner;
+pub mod tail;
+pub mod tracker;
+pub mod transport;
+
+/// Milliseconds since 1970 (UTC), the log's own precision.
+pub type Millis = i64;
+
+pub fn now_millis() -> Millis {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as Millis)
+}
+
+/// A random UUID (version 4 layout) from the standard library's OS-seeded hasher: fine for nonces and party ids,
+/// not for secrets.
+pub fn random_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let half = || {
+        std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish()
+    };
+    let (a, b) = (half(), half());
+    format!(
+        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
+        a >> 32,
+        (a >> 16) & 0xffff,
+        a & 0xfff,
+        0x8000 | ((b >> 48) & 0x3fff),
+        b & 0xffff_ffff_ffff
+    )
+}
