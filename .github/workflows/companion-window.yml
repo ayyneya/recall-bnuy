@@ -39,6 +39,11 @@ jobs:
               target/release/ow-presence-window --shot "out/$page-$look.png" --page "$page" "--$look" --scale 2
             done
           done
+          # To set beside Bunni 1.6.7.2's screenshots, and the card dark on a light page.
+          target/release/ow-presence-window --shot out/discord-light-1672.png --page discord --light --stage-light --whole-points --scale 2
+          target/release/ow-presence-window --shot out/customize-light-1672.png --page customize --light --stage-light --whole-points --scale 2
+          target/release/ow-presence-window --shot out/customize-dark-1672.png --page customize --dark --whole-points --scale 2
+          target/release/ow-presence-window --shot out/discord-light-card-dark.png --page discord --light --card-dark --scale 2
       - name: Memory and frames
         run: |
           set -o pipefail
