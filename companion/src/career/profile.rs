@@ -261,12 +261,20 @@ impl Core {
                 Command::LookUp(tag, now, done) => {
                     let (status, card) = self.look_up(&tag, now, &mut pace);
                     done(status, card);
+                    // Told first, then tidied: the next look is ten minutes away at least, so the connection this
+                    // one asked over is let go, and the memory its answers took goes back to the system.
+                    self.fetch.rest();
+                    crate::give_back();
                 }
                 Command::Kept(tag, done) => {
                     let (status, card, asked) = self.kept(&tag);
                     done(status, card, asked);
                 }
-                Command::Ended(run) => self.add(run),
+                Command::Ended(run) => {
+                    self.add(run);
+                    // The history was written whole: what that took goes back to the system.
+                    crate::give_back();
+                }
                 Command::Erase(done) => {
                     self.erase_now();
                     done();
@@ -333,9 +341,12 @@ impl Core {
     fn add(&self, run: PlayedRun) {
         let now = (self.clock)();
         // A run the program quit during, taken up again from the game's start, counts its matches once.
-        let history = self.history.current();
-        let again = history.runs.iter().rev().find(|kept| kept.same_start(&run));
-        let earlier = again.and_then(|kept| kept.matches).unwrap_or(0);
+        let earlier = {
+            // Held only for this: a history nobody holds is changed below where it is, without a copy.
+            let history = self.history.current();
+            let again = history.runs.iter().rev().find(|kept| kept.same_start(&run));
+            again.and_then(|kept| kept.matches).unwrap_or(0)
+        };
         let matches = run.matches;
         self.history.update(|history| history.ran(run, now));
         let Some(mut record) = self.records.mine() else {

@@ -344,18 +344,11 @@ impl Parts {
     }
 }
 
-/// The one outside call's way out: https, made the first time something is asked.
+/// The one outside call's way out: https, made the first time a look asks something and let go as the look ends.
 #[cfg(feature = "net")]
 fn network() -> Arc<dyn Fetch> {
-    use crate::http::{FetchError, Https, Response};
-    use std::sync::OnceLock;
-    struct Lazy(OnceLock<Https>);
-    impl Fetch for Lazy {
-        fn get(&self, url: &str, timeout: Duration) -> Result<Response, FetchError> {
-            self.0.get_or_init(Https::new).get(url, timeout)
-        }
-    }
-    Arc::new(Lazy(OnceLock::new()))
+    use crate::http::{Https, UntilRest};
+    Arc::new(UntilRest::new(Https::new))
 }
 
 /// Built without the network: nothing is ever asked, and the profile is what was kept, if anything was.
