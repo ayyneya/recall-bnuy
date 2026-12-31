@@ -161,16 +161,6 @@ fn kept_division<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D
     })
 }
 
-/// Divisions between two ranks (Gold 1 to Platinum 5 is one, Gold 3 to Gold 1 is two); positive is up.
-/// A stand-in for CareerHistory.swift's `steps(from:)`, which `LastSession::ranks` needs and the history's own
-/// module ports.
-fn steps(new: &CareerRank, old: &CareerRank) -> i64 {
-    let place = |rank: &CareerRank| {
-        (rank.division_place() * 5).saturating_add(5i64.saturating_sub(rank.tier))
-    };
-    place(new).saturating_sub(place(old))
-}
-
 /// Games, as the profile counts them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tally {
@@ -440,7 +430,8 @@ impl LastSession {
             let Some(old) = before.iter().find(|old| old.role == new.role) else {
                 continue;
             };
-            let up = steps(new, old);
+            // history.rs has the ladder (Swift: CareerHistory.swift's extension).
+            let up = new.steps_from(old);
             if up > 0 && moved.is_none_or(|(_, most)| most < up) {
                 moved = Some((new, up));
             }

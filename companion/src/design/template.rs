@@ -202,7 +202,8 @@ named_choices! {
 }
 named_choices! {
     /// The time a record covers (Swift: CareerPeriod, in CareerHistory.swift).
-    // Swift: lives with the history. Kept here until career::history has it; a card's piece and its code need it.
+    // Swift: lives with the history. Defined here with the other choices a share code counts; career::history
+    // gives it out too.
     CareerPeriod { Last = "last", Today = "today", Week = "week", Season = "season", All = "all" }
 }
 
