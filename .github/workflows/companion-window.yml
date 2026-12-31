@@ -1,0 +1,61 @@
+name: Companion window pictures
+# Draws the prototype window (companion-window/) on a Mac, with the Mac's own font, and measures it. The pictures and
+# the numbers are the run's artifact; nothing is released.
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['companion-window/**', '.github/workflows/companion-window.yml']
+concurrency:
+  group: companion-window-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  pictures:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: companion-window
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy
+          rustc --version
+      - name: Lint
+        run: cargo clippy --locked -- -D warnings
+      - name: Release build
+        run: cargo build --locked --release
+      - name: Pictures
+        run: |
+          mkdir -p out
+          for page in discord customize; do
+            for look in light dark; do
+              target/release/ow-presence-window --shot "out/$page-$look.png" --page "$page" "--$look" --scale 2
+            done
+          done
+          # To set beside Bunni 1.6.7.2's screenshots, and a light card on the dark stage.
+          target/release/ow-presence-window --shot out/discord-light-1672.png --page discord --light --stage-light --whole-points --shadow-up --scale 2
+          target/release/ow-presence-window --shot out/customize-light-1672.png --page customize --light --stage-light --whole-points --shadow-up --scale 2
+          target/release/ow-presence-window --shot out/customize-dark-1672.png --page customize --dark --whole-points --shadow-up --scale 2
+          target/release/ow-presence-window --shot out/discord-light-card-light.png --page discord --light --card-light --scale 2
+      - name: Memory and frames
+        run: |
+          set -o pipefail
+          {
+            sw_vers
+            uname -m
+            ls -l target/release/ow-presence-window
+            target/release/ow-presence-window --light --measure
+          } 2>&1 | tee out/measure.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: companion-window
+          path: companion-window/out/
+          if-no-files-found: error
