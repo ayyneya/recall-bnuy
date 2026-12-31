@@ -160,15 +160,6 @@ pub fn candidates(roots: &Roots, hints: &Hints) -> Vec<Candidate> {
     all
 }
 
-/// As the prototype's main asks: the computer's own roots, and Recall's folder when the player named it.
-pub fn find_log(recall_root: Option<&Path>) -> Option<PathBuf> {
-    let hints = Hints {
-        recall_root: recall_root.map(Path::to_path_buf),
-        ..Hints::default()
-    };
-    find(&Roots::system(), &hints).map(|found| found.log)
-}
-
 fn chosen(log: &Path) -> Candidate {
     Candidate {
         kind: Kind::Chosen,

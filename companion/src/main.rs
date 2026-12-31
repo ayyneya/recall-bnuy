@@ -1,67 +1,42 @@
-use ow_presence::card::Level;
-use ow_presence::cli::{self, Options, Parsed};
-use ow_presence::ipc::{Config, DiscordIpc};
-use ow_presence::process::{Game, Scanner};
-use ow_presence::runner::{Runner, Sink};
-use ow_presence::{locate, now_millis, transport};
+use ow_presence::app::{App, Command, Output, Problem, Setup, State};
+use ow_presence::cli::{self, Action, RunOptions};
+use ow_presence::paths::AppPaths;
+use ow_presence::APP_NAME;
 use serde_json::Value;
 use std::io::Write;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::time::{Duration, Instant};
-
-/// How often the game is looked for (or, found, whether it's still there), and its log read.
-const SCAN: Duration = Duration::from_secs(3);
-const LOG: Duration = Duration::from_secs(1);
-
-enum Output {
-    Discord(DiscordIpc),
-    Print,
-}
-
-impl Sink for Output {
-    fn show(&mut self, activity: &Value) {
-        match self {
-            Output::Discord(ipc) => ipc.set(Some(activity.clone()), false),
-            Output::Print => print(activity),
-        }
-    }
-    fn clear(&mut self) {
-        match self {
-            Output::Discord(ipc) => ipc.stop(),
-            Output::Print => print(&Value::Null),
-        }
-    }
-}
-
-fn print(activity: &Value) {
-    let mut out = std::io::stdout().lock();
-    // Whoever was reading is gone: nothing left to print for.
-    if writeln!(out, "{activity}")
-        .and_then(|()| out.flush())
-        .is_err()
-    {
-        std::process::exit(0);
-    }
-}
+use std::sync::Arc;
 
 fn main() -> ExitCode {
-    let options = match cli::parse(std::env::args_os().skip(1)) {
-        Ok(Parsed::Run(options)) => options,
-        Ok(Parsed::Help) => {
-            print!("{}", cli::USAGE);
-            return ExitCode::SUCCESS;
-        }
-        Ok(Parsed::Version) => {
-            println!("ow-presence {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
+    let invocation = match cli::parse(std::env::args_os().skip(1)) {
+        Ok(invocation) => invocation,
         Err(problem) => {
-            eprintln!("{problem}\n\n{}", cli::USAGE);
+            eprintln!("{problem}\n\nSee `{APP_NAME} --help`.");
             return ExitCode::from(2);
         }
     };
-    match run(options) {
+    // Help and the version need no folders.
+    if matches!(invocation.action, Action::Help | Action::Version) {
+        print!(
+            "{}",
+            match invocation.action {
+                Action::Help => cli::USAGE.to_string(),
+                _ => format!("{APP_NAME} {}\n", env!("CARGO_PKG_VERSION")),
+            }
+        );
+        return ExitCode::SUCCESS;
+    }
+    let Some(paths) = cli::app_paths(invocation.home.as_deref()) else {
+        eprintln!(
+            "no home folder to keep the settings in; name one with --home <dir> or OW_PRESENCE_HOME"
+        );
+        return ExitCode::FAILURE;
+    };
+    let done = match invocation.action {
+        Action::Run(options) => run(options, paths),
+        action => cli::execute(&action, &paths, &mut std::io::stdout().lock()),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             eprintln!("{problem}");
@@ -70,82 +45,81 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(options: Options) -> Result<(), String> {
-    let (stop, stopped) = mpsc::channel();
-    ctrlc::set_handler(move || {
-        let _ = stop.send(());
-    })
-    .map_err(|e| format!("can't listen for Ctrl-C: {e}"))?;
-
-    let sink = if options.dry_run {
-        Output::Print
+/// The program itself: runs until Ctrl-C, which takes the card down.
+fn run(options: RunOptions, paths: AppPaths) -> Result<(), String> {
+    let output = if options.dry_run {
+        Output::Cards(Box::new(print))
     } else {
-        let config = Config::new(options.app_id, transport::default_paths());
-        let ipc = DiscordIpc::new(config, |note| eprintln!("{note}"))
-            .map_err(|e| format!("can't start talking to Discord: {e}"))?;
-        Output::Discord(ipc)
+        Output::Discord
     };
-    let (log, root) = (options.log, options.recall_root);
-    let mut runner = Runner::new(
-        sink,
-        options.level,
-        options.images,
-        options.verbose,
-        Box::new(move || log.clone().or_else(|| locate::find_log(root.as_deref()))),
-    );
-    let level = match options.level {
-        Level::Basic => "basic",
-        Level::Live => "live",
+    let verbose = options.verbose;
+    let app = App::new(Setup {
+        paths,
+        output,
+        level: options.level,
+        log: options.log,
+        assume_running: options.assume_running,
+        verbose,
+        notes: Arc::new(|note| eprintln!("{note}")),
+    });
+    let app = match app {
+        Ok(app) => app,
+        Err(Problem::AlreadyRunning) => {
+            return Err(format!(
+                "{APP_NAME} is already running. Its settings change with `{APP_NAME} level`, `on`, `off` and the other commands."
+            ))
+        }
+        Err(Problem::Other(problem)) => return Err(problem),
+    };
+    let remote = app.remote();
+    ctrlc::set_handler(move || {
+        remote.send(Command::Quit);
+    })
+    .map_err(|error| format!("can't listen for Ctrl-C: {error}"))?;
+    let state = app.state();
+    let level = cli::level_name(state.level);
+    let power = if state.power {
+        ""
+    } else {
+        ", the card off (`on` turns it on)"
     };
     if options.assume_running {
-        eprintln!("ow-presence ({level}): taking the game as running");
-        runner.begin(None, now_millis());
-        follow(&mut runner, None, &stopped);
+        eprintln!("{APP_NAME} ({level}{power}): taking the game as running");
     } else {
-        eprintln!("ow-presence ({level}): waiting for Overwatch; Ctrl-C quits");
-        let scanner = Scanner::new().map_err(|e| format!("can't read the process list: {e}"))?;
-        follow(&mut runner, Some(scanner), &stopped);
+        eprintln!("{APP_NAME} ({level}{power}): waiting for Overwatch; Ctrl-C quits");
     }
-    // Ctrl-C: the card comes down.
-    runner.end(now_millis());
+    app.run(|state| {
+        if verbose {
+            eprintln!("{}", told(state));
+        }
+    });
     Ok(())
 }
 
-/// Until told to stop: looks for the game every three seconds, and while it runs reads its log every second.
-fn follow(runner: &mut Runner<Output>, mut scanner: Option<Scanner>, stopped: &Receiver<()>) {
-    let mut shown: Option<Game> = None;
-    let mut scan_at = Instant::now();
-    loop {
-        if Instant::now() >= scan_at {
-            scan_at = Instant::now() + SCAN;
-            if let Some(scanner) = scanner.as_mut() {
-                let game = scanner.look();
-                if game != shown {
-                    if shown.is_some() {
-                        eprintln!("Overwatch closed");
-                        runner.end(now_millis());
-                    }
-                    if let Some(game) = game {
-                        eprintln!("Overwatch is running (process {})", game.pid);
-                        runner.begin(Some(game.started), now_millis());
-                    }
-                    shown = game;
-                }
-            }
-            runner.find_log();
-        }
-        let now = now_millis();
-        runner.tick(now);
-        let mut wait = scan_at.saturating_duration_since(Instant::now());
-        if runner.running() {
-            wait = wait.min(LOG);
-            if let Some(change) = runner.next_change(now) {
-                wait = wait.min(Duration::from_millis(change as u64 + 50));
-            }
-        }
-        match stopped.recv_timeout(wait) {
-            Err(RecvTimeoutError::Timeout) => {}
-            _ => return,
-        }
+/// One card as a line of JSON; null when it came down.
+fn print(card: Option<&Value>) {
+    let mut out = std::io::stdout().lock();
+    let written = match card {
+        Some(card) => writeln!(out, "{card}"),
+        None => writeln!(out, "null"),
+    };
+    // Whoever was reading is gone: nothing left to print for.
+    if written.and_then(|()| out.flush()).is_err() {
+        std::process::exit(0);
     }
+}
+
+/// The state in a line, for --verbose: what is on, never what a card says.
+fn told(state: &State) -> String {
+    let yes = |yes: bool, a: &'static str, b: &'static str| if yes { a } else { b };
+    let log = state.log.as_ref().map_or("none".into(), |log| log.label());
+    format!(
+        "[app] level {}, card {}, game {}, log {log}, card {}, Discord {}{}",
+        cli::level_name(state.level),
+        yes(state.power, "on", "off"),
+        yes(state.game, "running", "not running"),
+        yes(state.card.is_some(), "up", "down"),
+        yes(state.connected, "connected", "not connected"),
+        yes(state.accepted, ", card taken", ""),
+    )
 }

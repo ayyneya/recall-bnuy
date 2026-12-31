@@ -14,7 +14,7 @@ pub mod paths;
 pub mod presence;
 pub mod process;
 pub mod rules;
-pub mod runner;
+
 pub mod settings;
 pub mod sleep;
 pub mod tail;

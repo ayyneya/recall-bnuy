@@ -112,6 +112,50 @@ impl AppPaths {
     pub fn settings_file(&self) -> PathBuf {
         self.config.join(crate::settings::FILE)
     }
+
+    /// What is remembered of the game's runs and the profile's changes.
+    pub fn history_file(&self) -> PathBuf {
+        self.data
+            .join(crate::career::history::CareerHistoryStore::FILE)
+    }
+
+    /// What the last looks learned of the profile.
+    pub fn profile_file(&self) -> PathBuf {
+        self.data.join(crate::career::profile::CareerProfile::FILE)
+    }
+}
+
+/// The player's Downloads folder, where an export goes: ~/Downloads on a Mac; on Linux the folder the desktop
+/// names (XDG_DOWNLOAD_DIR, in the environment or in user-dirs.dirs), or ~/Downloads; on Windows Downloads in the
+/// player's folder.
+// Swift: asks macOS (FileManager's downloadsDirectory). Windows is not asked here: a Downloads folder the player
+// moved elsewhere isn't followed.
+pub fn downloads(os: Os, env: Env) -> Option<PathBuf> {
+    let home = home(os, env)?;
+    if os == Os::Linux {
+        let named = folder(env, "XDG_DOWNLOAD_DIR").or_else(|| {
+            let config = folder(env, "XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+            let dirs = fs::read_to_string(config.join("user-dirs.dirs")).ok()?;
+            user_dir(&dirs, "XDG_DOWNLOAD_DIR", &home)
+        });
+        if let Some(named) = named {
+            return Some(named);
+        }
+    }
+    Some(home.join("Downloads"))
+}
+
+/// A folder from the desktop's user-dirs.dirs: `XDG_DOWNLOAD_DIR="$HOME/Downloads"`, or a whole path.
+fn user_dir(dirs: &str, name: &str, home: &Path) -> Option<PathBuf> {
+    let value = dirs.lines().find_map(|line| {
+        let (key, value) = line.trim().split_once('=')?;
+        (key.trim() == name).then(|| value.trim().trim_matches('"'))
+    })?;
+    let folder = match value.strip_prefix("$HOME") {
+        Some(below) => home.join(below.trim_start_matches('/')),
+        None => PathBuf::from(value),
+    };
+    folder.is_absolute().then_some(folder)
 }
 
 /// Writes a file whole or not at all: a copy beside it, then put in its place, so a crash or a full drive never
@@ -192,6 +236,44 @@ mod tests {
         } else {
             path.to_string()
         }
+    }
+
+    #[test]
+    fn downloads_are_where_the_system_keeps_them() {
+        let home = whole("/home/ana");
+        let at = |below: &str| PathBuf::from(&home).join(below);
+        let find = |os: Os, set: &[(&str, &str)]| {
+            let set: HashMap<&str, &str> = set.iter().copied().collect();
+            downloads(os, &|name| set.get(name).map(OsString::from))
+        };
+        assert_eq!(find(Os::Mac, &[("HOME", &home)]), Some(at("Downloads")));
+        assert_eq!(
+            find(Os::Windows, &[("USERPROFILE", &home)]),
+            Some(at("Downloads"))
+        );
+        assert_eq!(find(Os::Mac, &[]), None);
+        // Linux: the desktop's own name for it, in the environment or its file; else the usual one.
+        let named = whole("/data/Incoming");
+        assert_eq!(
+            find(Os::Linux, &[("HOME", &home), ("XDG_DOWNLOAD_DIR", &named)]),
+            Some(PathBuf::from(&named))
+        );
+        let config = TempFolder::new("dirs");
+        let config_home = config.0.to_str().unwrap();
+        let set = [("HOME", home.as_str()), ("XDG_CONFIG_HOME", config_home)];
+        assert_eq!(find(Os::Linux, &set), Some(at("Downloads")));
+        let dirs = "# made by the desktop\nXDG_DESKTOP_DIR=\"$HOME/Bureau\"\nXDG_DOWNLOAD_DIR=\"$HOME/Téléchargements\"\n";
+        fs::write(config.path("user-dirs.dirs"), dirs).unwrap();
+        assert_eq!(find(Os::Linux, &set), Some(at("Téléchargements")));
+        assert_eq!(
+            user_dir("XDG_DOWNLOAD_DIR=\"relative\"", "XDG_DOWNLOAD_DIR", &at("")),
+            None
+        );
+        let whole_path = format!("XDG_DOWNLOAD_DIR=\"{named}\"");
+        assert_eq!(
+            user_dir(&whole_path, "XDG_DOWNLOAD_DIR", &at("")),
+            Some(PathBuf::from(&named))
+        );
     }
 
     #[test]

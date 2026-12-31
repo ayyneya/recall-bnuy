@@ -1,6 +1,9 @@
 //! Shared by the end-to-end tests: a synthetic Overwatch.log, and the program run on it.
 #![allow(dead_code)] // Each test file uses its own part.
 
+#[cfg(unix)]
+pub mod discord;
+
 use ow_presence::event::stamp;
 use ow_presence::{now_millis, random_id};
 use std::fs;
@@ -23,6 +26,10 @@ impl Folder {
     }
     pub fn log(&self) -> PathBuf {
         self.0.join("Overwatch.log")
+    }
+    /// Where the program keeps its own files (OW_PRESENCE_HOME).
+    pub fn home(&self) -> PathBuf {
+        self.0.join("home")
     }
     /// Adds lines written `ago` seconds before now.
     pub fn add(&self, lines: &[(i64, &str)]) {
@@ -64,12 +71,19 @@ impl Running {
     }
 }
 
-pub fn program(folder: &Folder) -> Command {
+/// The program with its own files in the test's folder: never the real settings of whoever runs the tests.
+pub fn command(folder: &Folder) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ow-presence"));
     command
-        .arg("--log")
-        .arg(folder.log())
+        .env("OW_PRESENCE_HOME", folder.home())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
+    command
+}
+
+/// The program itself, following the test's log.
+pub fn program(folder: &Folder) -> Command {
+    let mut command = command(folder);
+    command.arg("--log").arg(folder.log());
     command
 }

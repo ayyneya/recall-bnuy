@@ -789,8 +789,20 @@ impl CareerHistory {
     /// Export: each run and profile change, oldest first, as CSV (UTF-8 with its mark for Numbers and Excel), in
     /// the calendar's time.
     pub fn csv(&self, heroes: &Heroes, calendar: &Calendar) -> String {
+        self.csv_on(heroes, calendar, true)
+    }
+
+    /// The export on this kind of computer: a run is "Played on this Mac" on a Mac.
+    // Swift: a Mac always. Elsewhere a run is "Played on this computer".
+    pub fn csv_on(&self, heroes: &Heroes, calendar: &Calendar, mac: bool) -> String {
         let time = |at: Millis| calendar.at(at).strftime("%Y-%m-%d %H:%M").to_string();
-        let runs = self.runs.iter().map(|run| (run.end, run_row(run, &time)));
+        let played = if mac {
+            text("Played on this Mac", &[])
+        } else {
+            text("Played on this computer", &[])
+        };
+        let run = |run: &PlayedRun| (run.end, run_row(run, &played, &time));
+        let runs = self.runs.iter().map(run);
         let told = |change: &ProfileChange| (change.at, change_row(change, heroes, &time));
         let mut rows: Vec<(Millis, Row)> = runs.chain(self.changes.iter().map(told)).collect();
         rows.sort_by_key(|(at, _)| *at);
@@ -819,12 +831,12 @@ const HEAD: [&str; 9] = [
 ];
 type Row = [String; 9];
 
-fn run_row(run: &PlayedRun, time: &impl Fn(Millis) -> String) -> Row {
+fn run_row(run: &PlayedRun, played: &str, time: &impl Fn(Millis) -> String) -> Row {
     let matches = run.matches.map(|matches| matches.to_string());
     let mut row = Row::default();
     row[0] = time(run.start);
     row[1] = time(run.end);
-    row[2] = text("Played on this Mac", &[]);
+    row[2] = played.to_string();
     row[3] = matches.unwrap_or_default();
     row
 }

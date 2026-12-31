@@ -1,5 +1,5 @@
 //! What Discord loads for the card's own pictures, and where its first button leads (Swift: DiscordAssets, and
-//! Brand's repository). The application id the card runs under is in `crate::settings`.
+//! Brand's name and repository). The application id the card runs under is in `crate::settings`.
 //!
 //! The addresses are Swift's own: the pictures live there, and a card must look the same from both apps.
 
@@ -30,11 +30,12 @@ pub fn art(file: &str) -> String {
     format!("{OFFICIAL}Discord/{file}")
 }
 
-/// Where the card's first button leads ("Get …").
-// Swift: Brand.repository, Recall's own (AsherJN/recall). This app isn't there: it is in the repository its
-// pictures are in, until it has a home of its own.
-pub const REPOSITORY_PATH: &str = FORK_PATH;
-pub const REPOSITORY: &str = "https://github.com/ayyneya/recall-bnuy";
+/// Recall, and where the card's first button leads when the game is played with it ("Get Recall for Mac"): Swift's
+/// Brand.name, Brand.repositoryPath and Brand.repository, so that card reads the same from both apps.
+// Swift: every card names Recall. Here only a game played with Recall does (card::PlayedWith).
+pub const RECALL: &str = "Recall";
+pub const RECALL_REPOSITORY_PATH: &str = "AsherJN/recall";
+pub const RECALL_REPOSITORY: &str = "https://github.com/AsherJN/recall";
 
 #[cfg(test)]
 mod tests {
@@ -67,8 +68,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_button_leads_to_the_repository() {
-        assert_eq!(REPOSITORY, format!("https://github.com/{REPOSITORY_PATH}"));
-        assert!(!REPOSITORY.contains('?'));
+    fn the_first_button_leads_to_recalls_repository() {
+        assert_eq!(
+            RECALL_REPOSITORY,
+            format!("https://github.com/{RECALL_REPOSITORY_PATH}")
+        );
+        assert_eq!(RECALL_REPOSITORY, "https://github.com/AsherJN/recall");
+        assert!(!RECALL_REPOSITORY.contains('?'));
+        assert_eq!(RECALL, "Recall");
     }
 }

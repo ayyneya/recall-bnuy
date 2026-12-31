@@ -1089,6 +1089,10 @@ fn the_export() {
         .filter_map(|row| row.split(',').nth(2))
         .collect();
     assert_eq!(whats, ["What", "Played on this Mac", "Profile change"]);
+    // Off a Mac the run doesn't say Mac.
+    let elsewhere = together.csv_on(&Heroes::new(), &calendar, false);
+    assert!(elsewhere.contains(",Played on this computer,5,"));
+    assert!(!elsewhere.contains("Mac"));
 }
 
 // Swift: CareerProfileTests.heroHours (what the file keeps of them is in history_store.rs).

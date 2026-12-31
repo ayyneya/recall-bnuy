@@ -232,25 +232,36 @@ impl DiscordCardDesign {
         }
         if let Some((image, hover)) = small {
             pictures.insert("small_image".into(), image.into());
-            pictures.insert("small_text".into(), hover.into());
+            // Swift: the badge always has words there. Without any (off a Mac) none are sent.
+            if !hover.is_empty() {
+                pictures.insert("small_text".into(), hover.into());
+            }
         }
         // Swift: always has the badge at least. With nothing to show, there are no assets.
         if !pictures.is_empty() {
             card.insert("assets".into(), pictures.into());
         }
-        // The app's own button first, always ("for Mac" says what it is); Discord shows buttons to everyone but
-        // the player.
-        // Swift: "for Mac" whatever the computer. Off a Mac the button doesn't say so.
-        let get = if i.mac {
-            text("Get {0} for Mac", &[crate::APP_NAME])
-        } else {
-            text("Get {0}", &[crate::APP_NAME])
-        };
-        let mut buttons = vec![json!({"label": label(&get), "url": assets::REPOSITORY})];
+        // The launcher's own button first, always ("for Mac" says what it is); Discord shows buttons to everyone
+        // but the player.
+        // Swift: always "Get Recall for Mac", to Recall's repository. Here it names what the game is played with
+        // (word for word Swift's when that is Recall on a Mac); with no launcher to name there is no first button,
+        // and off a Mac it wouldn't say "for Mac".
+        let mut buttons = Vec::new();
+        if let Some(with) = i.played_with {
+            let get = if i.mac {
+                text("Get {0} for Mac", &[with.name])
+            } else {
+                text("Get {0}", &[with.name])
+            };
+            buttons.push(json!({"label": label(&get), "url": with.link}));
+        }
         if let Some((words, url)) = button {
             buttons.push(json!({"label": label(&words), "url": url}));
         }
-        card.insert("buttons".into(), buttons.into());
+        // Swift: always has the first button at least. With none at all, the card has no buttons.
+        if !buttons.is_empty() {
+            card.insert("buttons".into(), buttons.into());
+        }
         card.into()
     }
 }
@@ -260,7 +271,7 @@ impl DiscordCardDesign {
 /// player.
 #[cfg(test)]
 mod tests {
-    use super::super::assets::{MAC_BADGE, REPOSITORY, REPOSITORY_PATH};
+    use super::super::assets::{MAC_BADGE, RECALL, RECALL_REPOSITORY, RECALL_REPOSITORY_PATH};
     use super::super::catalog::tests::{
         at, day, history, in_match, profile, rank, record, run, scene, sixes_only, times,
         with_history, with_profile, Scene,
@@ -271,11 +282,11 @@ mod tests {
         PhraseWords, RankLine, RecordMode, SecondButton, TitleLine, TonightLine,
     };
     use super::*;
-    use crate::card::PresenceTexts;
+    use crate::card::{PlayedWith, PresenceTexts};
     use crate::career::history::CareerHistory;
     use crate::career::model::{CareerCard, LastSession, Role, Tally, COMPETITIVE};
+    use crate::rules;
     use crate::tracker::GroupVoice;
-    use crate::{rules, APP_NAME};
     use std::collections::HashSet;
     use CardPiece::{Best, Hero, Moment, Rank, Title, Tonight};
     use CareerPeriod::{Last, Week};
@@ -328,11 +339,15 @@ mod tests {
     fn hours() -> CardPiece {
         Hero(None, HeroLine::Hours)
     }
+    /// Swift's own strings: its tests' game is played with Recall, as the fixtures' is.
     fn badge_words() -> String {
-        format!("Playing on Mac with {APP_NAME}")
+        "Playing on Mac with Recall".to_string()
     }
     fn get_button() -> (String, &'static str) {
-        (format!("Get {APP_NAME} for Mac"), REPOSITORY)
+        (
+            "Get Recall for Mac".to_string(),
+            "https://github.com/AsherJN/recall",
+        )
     }
     fn unknown() -> Scene {
         Scene {
@@ -887,9 +902,10 @@ mod tests {
                 let shown = rules::clean(card(design, scene));
                 let buttons = buttons(&shown);
                 assert_eq!(buttons.first(), Some(&(&*get.0, get.1)), "{design:?}");
-                assert!(!REPOSITORY.contains('?') && buttons.len() <= 2);
+                assert!(!RECALL_REPOSITORY.contains('?') && buttons.len() <= 2);
                 let others = &buttons[1..];
-                assert!(others.iter().all(|(_, url)| !url.contains(REPOSITORY_PATH)));
+                let recalls = |(_, url): &(&str, &str)| url.contains(RECALL_REPOSITORY_PATH);
+                assert!(!others.iter().any(recalls));
                 let large = asset(&shown, "large_text");
                 let texts: Vec<&str> = [details(&shown), state(&shown), large]
                     .into_iter()
@@ -910,7 +926,7 @@ mod tests {
                 let own_picture = asset(&shown, "large_image") == Some(assets::BADGE);
                 for text in &texts {
                     let badge = own_picture && Some(*text) == large;
-                    assert!(badge || !text.contains(APP_NAME), "{text}");
+                    assert!(badge || !text.contains(RECALL), "{text}");
                 }
                 let small = asset(&shown, "small_text").unwrap_or("");
                 let labels = buttons.iter().map(|(label, _)| *label);
@@ -1057,7 +1073,7 @@ mod tests {
             blank: PhraseBlank::Rank("diamond".into()),
         });
         let mut alone = private(2);
-        alone.texts = PresenceTexts::app(APP_NAME);
+        alone.texts = PresenceTexts::app(alone.played_with.as_ref(), alone.mac);
         assert_eq!(alone.texts.menu, "In Menus");
         let shown = card(&design, &alone);
         let get = get_button();
@@ -1091,26 +1107,109 @@ mod tests {
 
     // What follows is not in Swift's tests.
 
-    /// Swift has only Macs. Elsewhere the Mac badge has nothing to show and takes no turn, and the first button
-    /// doesn't say "for Mac".
+    /// The scene with the game played another way: no launcher to name, on a Mac or not, with the app's own words
+    /// for it.
+    fn played(mac: bool, played_with: Option<PlayedWith<'static>>, scene: Scene) -> Scene {
+        Scene {
+            mac,
+            played_with,
+            texts: PresenceTexts::app(played_with.as_ref(), mac),
+            ..scene
+        }
+    }
+
+    /// Swift names Recall on every card. Here the first button and the badge's words name what the game is played
+    /// with: with Recall on a Mac they are Swift's, word for word.
+    #[test]
+    fn the_card_names_what_the_game_is_played_with() {
+        let recall = played(true, Some(PlayedWith::RECALL), scene());
+        assert_eq!(recall.texts, scene().texts);
+        let shown = card(&standard(), &recall);
+        assert_eq!(shown, card(&standard(), &scene()));
+        let career = "https://overwatch.blizzard.com/en-us/career/pyxee-11248/";
+        assert_eq!(
+            shown["buttons"],
+            json!([{"label": "Get Recall for Mac", "url": "https://github.com/AsherJN/recall"},
+                   {"label": "Career Profile", "url": career}])
+        );
+        assert_eq!(
+            asset(&shown, "small_text"),
+            Some("Playing on Mac with Recall")
+        );
+        // On a Mac with no launcher to name (CrossOver, Whisky, a chosen log): no first button, and the badge
+        // says only where.
+        let plain = played(true, None, scene());
+        let shown = card(&standard(), &plain);
+        assert_eq!(buttons(&shown), [("Career Profile", career)]);
+        assert_eq!(asset(&shown, "small_image"), Some(MAC_BADGE));
+        assert_eq!(asset(&shown, "small_text"), Some("Playing on Mac"));
+        // The rank as the badge: its hover ends with the same words.
+        let mut hero = standard();
+        hero.line_two = vec![CardLine::new(record(Last, Both, false))];
+        assert_eq!(
+            asset(&card(&hero, &plain), "small_text"),
+            Some("Tank ↑ Emerald 1 · 6v6 Emerald 1 · Playing on Mac")
+        );
+        // No second button either: the card has no buttons at all, and the rules have nothing to take out.
+        let private_card = DiscordCardDesign::private_profile();
+        let shown = card(private_card, &played(true, None, private(2)));
+        assert!(shown.get("buttons").is_none(), "{shown}");
+        assert_eq!(asset(&shown, "small_text"), Some("Playing on Mac"));
+        assert_eq!(rules::clean(shown.clone()), shown);
+        // Everything else on the card is the same, whatever the game is played with.
+        let mut with = card(&standard(), &recall);
+        let mut without = card(&standard(), &plain);
+        for shown in [&mut with, &mut without] {
+            let fields = shown.as_object_mut().unwrap();
+            fields.remove("buttons");
+            fields["assets"]
+                .as_object_mut()
+                .unwrap()
+                .remove("small_text");
+        }
+        assert_eq!(with, without);
+        // No card says the app's own name in the launcher's place.
+        for scene in [&recall, &plain] {
+            let shown = card(&standard(), scene).to_string();
+            assert!(!shown.contains(crate::APP_NAME), "{shown}");
+        }
+    }
+
+    /// Swift has only Macs. Elsewhere the Mac badge has nothing to show and takes no turn, nothing says "Mac", and
+    /// there is no launcher to name.
     #[test]
     fn off_a_mac_nothing_says_mac() {
-        let elsewhere = |scene: Scene| Scene {
-            mac: false,
-            ..scene
-        };
-        let get = format!("Get {APP_NAME}");
-        // The Mac badge alone: no badge at all, and with no picture no assets.
+        let elsewhere = |scene: Scene| played(false, None, scene);
+        // The Mac badge alone: no badge at all, and with no picture no assets; no button either.
         let private_card = DiscordCardDesign::private_profile();
         let shown = card(private_card, &elsewhere(private(2)));
         assert!(shown.get("assets").is_none(), "{shown}");
-        assert_eq!(buttons(&shown), [(&*get, REPOSITORY)]);
+        assert!(shown.get("buttons").is_none(), "{shown}");
         assert_eq!(rules::clean(shown.clone()), shown);
         // With the rank's emblem large, the badge isn't the Mac's in its place.
         let shown = card(&standard(), &elsewhere(scene()));
         assert_eq!(asset(&shown, "large_image"), Some("https://x/emerald.png"));
         assert_eq!(asset(&shown, "small_image"), None);
-        assert_eq!(buttons(&shown)[0].0, get);
+        assert_eq!(buttons(&shown).len(), 1);
+        assert_eq!(buttons(&shown)[0].0, "Career Profile");
+        assert!(!shown.to_string().contains("Mac"), "{shown}");
+        // The rank as the badge: its hover is the ranks alone. The app's own badge has no words.
+        let mut hero = standard();
+        hero.line_two = vec![CardLine::new(record(Last, Both, false))];
+        assert_eq!(
+            asset(&card(&hero, &elsewhere(scene())), "small_text"),
+            Some("Tank ↑ Emerald 1 · 6v6 Emerald 1")
+        );
+        hero.badges = vec![CardBadge::Recall];
+        let own = card(&hero, &elsewhere(scene()));
+        assert_eq!(asset(&own, "small_image"), Some(assets::BADGE));
+        assert_eq!(asset(&own, "small_text"), None);
+        // A launcher named off a Mac (none is yet) wouldn't be "for Mac".
+        let named = played(false, Some(PlayedWith::RECALL), scene());
+        assert_eq!(
+            buttons(&card(&standard(), &named))[0],
+            ("Get Recall", RECALL_REPOSITORY)
+        );
         // The rank and the app's own badge show as on a Mac; the Mac's takes no turn between them.
         let mut turning = with_lines::<1>("t", [Tonight(TonightLine::Matches)]);
         turning.badges = vec![CardBadge::Rank, CardBadge::Mac, CardBadge::Recall];

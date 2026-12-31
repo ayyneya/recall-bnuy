@@ -1,19 +1,38 @@
 //! The card at Basic and Live (Swift: PresenceCard, PresenceFacts, PresenceTexts). English only. What goes to
-//! Discord passes `rules::clean` first, as every card does.
+//! Discord passes `rules::clean` first, as every card does. Full's and Custom's card comes from its design
+//! (design/activity.rs).
 
+use crate::design::assets;
+use crate::locate::Kind;
+use crate::paths::Os;
 use crate::rules;
+use crate::settings::PresenceLevel;
 use crate::tracker::{GroupVoice, PresenceState};
 use crate::words::text;
 use crate::Millis;
 use serde_json::{json, Value};
 
-/// Swift's `normal` and `live`; Full and Custom are not ported.
+/// What the game is played with, when there is a launcher to name: its name, and where to get it.
+// Swift: always Recall there (Brand.name, Brand.repository). This app runs beside any launcher, or none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level {
-    /// Playing, and the time since the game opened.
-    Basic,
-    /// Adds the menus or a match, the match's timer and the group's voice.
-    Live,
+pub struct PlayedWith<'a> {
+    pub name: &'a str,
+    /// Where the card's first button leads ("Get Recall for Mac").
+    pub link: &'a str,
+}
+
+impl PlayedWith<'static> {
+    /// Recall, as its own card names it.
+    pub const RECALL: Self = Self {
+        name: assets::RECALL,
+        link: assets::RECALL_REPOSITORY,
+    };
+
+    /// The launcher to name for a game found in a place of this kind: Recall on a Mac, so the card is word for
+    /// word the one Recall shows. No other setup has a launcher to name yet.
+    pub fn found(kind: Kind, os: Os) -> Option<Self> {
+        (kind == Kind::Recall && os == Os::Mac).then_some(Self::RECALL)
+    }
 }
 
 /// What each source knows, on its own: for now the game's log. The card is made from these alone, so a new source
@@ -53,20 +72,28 @@ impl PresenceTexts {
         }
     }
 
-    /// The words of the app called `name` (Swift: PresenceTexts.app, with Brand.name).
-    pub fn app(name: &str) -> Self {
+    /// The app's words (Swift: PresenceTexts.app). The badge's: "Playing on Mac with Recall" when the game is
+    /// played with Recall, as Recall's own card says.
+    // Swift: always with Brand.name, always on a Mac. With no launcher to name the badge says "Playing on Mac", and
+    // off a Mac it has no words at all.
+    pub fn app(played_with: Option<&PlayedWith>, mac: bool) -> Self {
+        let badge = match played_with {
+            _ if !mac => String::new(),
+            Some(with) => text("Playing on Mac with {0}", &[with.name]),
+            None => text("Playing on Mac", &[]),
+        };
         Self::new(
             &text("In Menus", &[]),
             &text("In a Match", &[]),
             &text("In Group Voice", &[]),
-            &text("Playing on Mac with {0}", &[name]),
+            &badge,
         )
     }
 }
 
 /// Pictures and their hover texts, off unless given. A text without its picture is never sent.
 /// Swift: the card always has the Mac badge (DiscordAssets.macBadge) as its small picture, with `texts.badge` under
-/// it. Here the badge is `small`, and the caller's to give.
+/// it. Here the badge is `small`, and the caller's to give (`Images::badge`: only a Mac has the Mac's badge).
 #[derive(Clone, Debug, Default)]
 pub struct Images {
     pub large: Option<String>,
@@ -74,6 +101,16 @@ pub struct Images {
     pub small: Option<String>,
     /// The small picture's own words; without them, the badge's.
     pub small_text: Option<String>,
+}
+
+impl Images {
+    /// The card's pictures at Basic and Live: the Mac badge on a Mac, none elsewhere.
+    pub fn badge(mac: bool) -> Self {
+        Self {
+            small: mac.then(|| assets::MAC_BADGE.to_string()),
+            ..Self::default()
+        }
+    }
 }
 
 /// Discord takes 128 characters at most in a line or a hover text (`rules::clean` applies it to every card).
@@ -94,7 +131,7 @@ pub fn party(voice: &GroupVoice) -> Value {
 /// voice.
 pub fn activity(
     facts: &PresenceFacts,
-    level: Level,
+    level: PresenceLevel,
     launched: Millis,
     texts: &PresenceTexts,
     images: &Images,
@@ -113,14 +150,16 @@ pub fn activity(
             continue;
         };
         assets.insert(format!("{key}_image"), json!(url));
-        if let Some(words) = words {
+        // Swift: the badge always has words. Without any (off a Mac) none are sent.
+        if let Some(words) = words.filter(|words| !words.is_empty()) {
             assets.insert(format!("{key}_text"), json!(words));
         }
     }
     if !assets.is_empty() {
         card["assets"] = Value::Object(assets);
     }
-    if level == Level::Basic {
+    // Full and Custom have their own card; asked here, they get Live's.
+    if level == PresenceLevel::Normal {
         return card;
     }
     match facts.place {
@@ -180,7 +219,7 @@ mod tests {
     fn live(place: PresenceState, voice: Option<(usize, &str, &str)>) -> Value {
         activity(
             &facts(place, voice),
-            Level::Live,
+            PresenceLevel::Live,
             LAUNCHED,
             &texts(),
             &badge(),
@@ -203,7 +242,7 @@ mod tests {
         for place in [PresenceState::Unknown, PresenceState::Menu, since] {
             let card = activity(
                 &facts(place, Some((3, "773141270", "a1b2"))),
-                Level::Basic,
+                PresenceLevel::Normal,
                 LAUNCHED,
                 &texts(),
                 &badge(),
@@ -245,8 +284,12 @@ mod tests {
         for card in [&unknown, &menu, &group, &matched] {
             assert_eq!(card["assets"], badged);
         }
-        assert_eq!(crate::cli::STANDARD_APP_ID, "356875221078245376");
-        assert!(!PresenceTexts::app("Recall").badge.contains('\u{F8FF}'));
+        assert_eq!(
+            crate::settings::STANDARD_APPLICATION_ID,
+            "356875221078245376"
+        );
+        let recall = PresenceTexts::app(Some(&PlayedWith::RECALL), true);
+        assert!(!recall.badge.contains('\u{F8FF}'));
         // Discord wants two characters at least in a line, and no more than 128.
         for line in [&menu["details"], &matched["details"], &group["state"]] {
             assert!((2..=128).contains(&line.as_str().unwrap().chars().count()));
@@ -259,7 +302,7 @@ mod tests {
 
     #[test]
     fn the_apps_words() {
-        let words = PresenceTexts::app("Recall");
+        let words = PresenceTexts::app(Some(&PlayedWith::RECALL), true);
         assert_eq!(
             words,
             PresenceTexts {
@@ -278,6 +321,62 @@ mod tests {
         );
     }
 
+    /// Swift names Recall on every card. Here only a game played with Recall on a Mac does.
+    #[test]
+    fn who_the_game_is_played_with() {
+        assert_eq!(
+            PlayedWith::found(Kind::Recall, Os::Mac),
+            Some(PlayedWith {
+                name: "Recall",
+                link: "https://github.com/AsherJN/recall"
+            })
+        );
+        for (kind, os) in [
+            (Kind::Recall, Os::Linux),
+            (Kind::Recall, Os::Windows),
+            (Kind::CrossOver, Os::Mac),
+            (Kind::Chosen, Os::Mac),
+            (Kind::Steam, Os::Linux),
+            (Kind::Windows, Os::Windows),
+        ] {
+            assert_eq!(PlayedWith::found(kind, os), None, "{kind:?} {os:?}");
+        }
+        let hover = |with: Option<&PlayedWith>, mac| PresenceTexts::app(with, mac).badge;
+        assert_eq!(
+            hover(Some(&PlayedWith::RECALL), true),
+            "Playing on Mac with Recall"
+        );
+        assert_eq!(hover(None, true), "Playing on Mac");
+        assert_eq!(hover(None, false), "");
+        assert_eq!(hover(Some(&PlayedWith::RECALL), false), "");
+        // The Mac badge at Basic and Live: with its words on a Mac, and no picture at all elsewhere.
+        let card = |with: Option<&PlayedWith>, mac| {
+            activity(
+                &PresenceFacts::default(),
+                PresenceLevel::Normal,
+                LAUNCHED,
+                &PresenceTexts::app(with, mac),
+                &Images::badge(mac),
+            )
+        };
+        let swift = card(Some(&PlayedWith::RECALL), true);
+        assert_eq!(
+            swift["assets"],
+            json!({"small_image": assets::MAC_BADGE, "small_text": "Playing on Mac with Recall"})
+        );
+        assert_eq!(card(None, true)["assets"]["small_text"], "Playing on Mac");
+        assert!(card(None, false).get("assets").is_none());
+        // A picture of the caller's with no words has none sent.
+        let wordless = activity(
+            &PresenceFacts::default(),
+            PresenceLevel::Normal,
+            LAUNCHED,
+            &PresenceTexts::app(None, false),
+            &badge(),
+        );
+        assert_eq!(wordless["assets"], json!({"small_image": BADGE}));
+    }
+
     #[test]
     fn a_line_is_made_to_fit() {
         assert_eq!(fit(" In Menus "), "In Menus");
@@ -292,7 +391,7 @@ mod tests {
     fn pictures_are_the_callers() {
         let plain = activity(
             &PresenceFacts::default(),
-            Level::Basic,
+            PresenceLevel::Normal,
             LAUNCHED,
             &texts(),
             &Images::default(),
@@ -309,7 +408,7 @@ mod tests {
         };
         let card = activity(
             &PresenceFacts::default(),
-            Level::Basic,
+            PresenceLevel::Normal,
             LAUNCHED,
             &texts(),
             &images,
@@ -328,7 +427,7 @@ mod tests {
         };
         let card = activity(
             &PresenceFacts::default(),
-            Level::Basic,
+            PresenceLevel::Normal,
             LAUNCHED,
             &texts(),
             &both,

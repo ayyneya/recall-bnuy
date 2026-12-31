@@ -91,7 +91,7 @@ impl PresenceLevel {
 }
 
 /// Blizzard's Overwatch listing, so the card reads "Playing Overwatch" (Swift: DiscordAssets.standardID).
-pub const STANDARD_APPLICATION_ID: &str = crate::cli::STANDARD_APP_ID;
+pub const STANDARD_APPLICATION_ID: &str = "356875221078245376";
 
 const WEEKDAYS: [(&str, Weekday); 7] = [
     ("monday", Weekday::Monday),

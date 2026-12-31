@@ -13,7 +13,7 @@ use super::template::{
     LinePhrase, MoreLine, PhraseBlank, PhraseWords, RankChoice, RankLine, RecordMode, SecondButton,
     TitleLine, TonightLine,
 };
-use crate::card::PresenceTexts;
+use crate::card::{PlayedWith, PresenceTexts};
 use crate::career::history::{CareerHistory, Earlier, ProfileChange};
 use crate::career::model::{
     grouped, CareerBest, CareerCard, CareerHero, CareerRank, LastSession, ModeStats, Role, Tally,
@@ -57,6 +57,9 @@ pub struct CardInputs<'a> {
     // Swift: always one there. Off a Mac the Mac badge shows nothing and takes no turn, and the first button
     // doesn't say "for Mac".
     pub mac: bool,
+    /// The launcher the game is played with, for the card's first button; none when there is none to name.
+    // Swift: always Recall there. With none, the card has no first button.
+    pub played_with: Option<PlayedWith<'a>>,
 }
 
 impl<'a> CardInputs<'a> {
@@ -83,6 +86,7 @@ impl<'a> CardInputs<'a> {
             texts,
             calendar,
             mac,
+            played_with: None,
         }
     }
 }
@@ -1886,10 +1890,14 @@ pub(crate) mod tests {
             ..CareerHistory::default()
         }
     }
-    /// The card's words as the tests give them (Swift's "Recall" is the app's name here).
+    /// The card's words as Swift's tests give them: the game is played with Recall, on a Mac.
     pub(crate) fn texts() -> PresenceTexts {
-        let badge = format!("Playing on Mac with {APP_NAME}");
-        PresenceTexts::new("In Menus", "In a Match", "In Group Voice", &badge)
+        PresenceTexts::new(
+            "In Menus",
+            "In a Match",
+            "In Group Voice",
+            "Playing on Mac with Recall",
+        )
     }
 
     /// Everything a card is made from, owned, so a test can change any of it (Swift: the tests' `inputs`).
@@ -1906,10 +1914,11 @@ pub(crate) mod tests {
         pub texts: PresenceTexts,
         pub calendar: Calendar,
         pub mac: bool,
+        pub played_with: Option<PlayedWith<'static>>,
     }
 
-    /// Wednesday evening: the game opened at 19:00, it's 20:00 now, in the menus after two matches. On a Mac, as
-    /// Swift's tests are.
+    /// Wednesday evening: the game opened at 19:00, it's 20:00 now, in the menus after two matches. On a Mac and
+    /// played with Recall, as Swift's tests are.
     pub(crate) fn scene() -> Scene {
         Scene {
             place: PresenceState::Menu,
@@ -1924,6 +1933,7 @@ pub(crate) mod tests {
             texts: texts(),
             calendar: Calendar::utc(),
             mac: true,
+            played_with: Some(PlayedWith::RECALL),
         }
     }
 
@@ -1943,6 +1953,7 @@ pub(crate) mod tests {
                 texts: &self.texts,
                 calendar: &self.calendar,
                 mac: self.mac,
+                played_with: self.played_with,
             })
         }
         /// The piece's words, with the rank last played.
@@ -2776,6 +2787,7 @@ pub(crate) mod tests {
         );
         assert_eq!(inputs.place, PresenceState::Unknown);
         assert!(inputs.profile.is_none() && inputs.voice.is_none() && !inputs.mac);
+        assert!(inputs.played_with.is_none());
         let known = Known::from(inputs);
         assert!(known.unsure() && !known.menus() && !known.in_match());
         assert_eq!((known.name(), known.tonight()), (None, 0));
