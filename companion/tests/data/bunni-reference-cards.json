@@ -1,0 +1,202 @@
+{
+ "inputs": {
+  "source": "Swift files at 420d41e compiled on their own (brand reads Recall); DiscordRules.clean(design.activity(inputs, turn: 0))",
+  "player": "exampleProfile, exampleHistory(now), exampleName from DiscordStudio.swift, unchanged",
+  "now": 1798728633,
+  "zone": "CET (Calendar.current), Thursday 31 Dec 2026 15:50:33",
+  "launched": "now - 1500 s",
+  "matches": 2,
+  "texts": "PresenceTexts.app",
+  "designs": "DiscordCardDesign.readyMade in order; the last two use DiscordCardDesign.standard",
+  "place": "menu for the first six; match(since: now - 260 s); group voice: unknown with GroupVoice count 3 and a random party id"
+ },
+ "cards": {
+  "default": {
+   "assets": {
+    "large_image": "https://d15f34w2p8l1cc.cloudfront.net/overwatch/4504f6f15cb3feaa92ecd38e01dcf751cb5abdac2e0bb52d0555727e53277502.png",
+    "large_text": "Most played last session: Tracer · All heroes: 31 eliminations, 7 deaths, 10,623 damage",
+    "small_image": "https://static.playoverwatch.com/images/pages/career/icons/rank/Rank_UltimateTier.bc416c2102ab21d39b2398fdf7571cc56503ea2c.png",
+    "small_text": "Tank Champion 1 · Damage Bronze 5 · Playing on Mac with Recall"
+   },
+   "buttons": [
+    {
+     "label": "Get Recall for Mac",
+     "url": "https://github.com/AsherJN/recall"
+    },
+    {
+     "label": "Career Profile",
+     "url": "https://overwatch.blizzard.com/en-us/career/"
+    }
+   ],
+   "details": "Player · In Menus",
+   "state": "Last night · Comp 1–0 · 1 other",
+   "timestamps": {
+    "start": 1798727133
+   },
+   "type": 0
+  },
+  "climber": {
+   "assets": {
+    "large_image": "https://d15f34w2p8l1cc.cloudfront.net/overwatch/46a10db3aa908c590ddc4e7606376a88143d1f1306ecfbea043263040f9529a5.png",
+    "large_text": "Winston · 7h played",
+    "small_image": "https://static.playoverwatch.com/images/pages/career/icons/rank/Rank_UltimateTier.bc416c2102ab21d39b2398fdf7571cc56503ea2c.png",
+    "small_text": "Tank Champion 1 · Damage Bronze 5 · Playing on Mac with Recall"
+   },
+   "buttons": [
+    {
+     "label": "Get Recall for Mac",
+     "url": "https://github.com/AsherJN/recall"
+    },
+    {
+     "label": "Career Profile",
+     "url": "https://overwatch.blizzard.com/en-us/career/"
+    }
+   ],
+   "details": "Player · In Menus",
+   "state": "Tank Champion 1",
+   "timestamps": {
+    "start": 1798727133
+   },
+   "type": 0
+  },
+  "main": {
+   "assets": {
+    "large_image": "https://d15f34w2p8l1cc.cloudfront.net/overwatch/3bfb8bd8ec827e53d870f1238ab73d8aa1f5dbfbcfaaf7f96ffcd35b5c6102ab.png",
+    "large_text": "Mercy · 15h played",
+    "small_image": "https://static.playoverwatch.com/images/pages/career/icons/rank/Rank_UltimateTier.bc416c2102ab21d39b2398fdf7571cc56503ea2c.png",
+    "small_text": "Tank Champion 1 · Damage Bronze 5 · Playing on Mac with Recall"
+   },
+   "buttons": [
+    {
+     "label": "Get Recall for Mac",
+     "url": "https://github.com/AsherJN/recall"
+    },
+    {
+     "label": "Mercy",
+     "url": "https://overwatch.blizzard.com/en-us/heroes/mercy/"
+    }
+   ],
+   "details": "Player · In Menus",
+   "state": "Mercy main",
+   "timestamps": {
+    "start": 1798727133
+   },
+   "type": 0
+  },
+  "grinder": {
+   "assets": {
+    "large_image": "https://d15f34w2p8l1cc.cloudfront.net/overwatch/3bfb8bd8ec827e53d870f1238ab73d8aa1f5dbfbcfaaf7f96ffcd35b5c6102ab.png",
+    "large_text": "Mercy · 15h played",
+    "small_image": "https://static.playoverwatch.com/images/pages/career/icons/rank/Rank_UltimateTier.bc416c2102ab21d39b2398fdf7571cc56503ea2c.png",
+    "small_text": "Tank Champion 1 · Damage Bronze 5 · Playing on Mac with Recall"
+   },
+   "buttons": [
+    {
+     "label": "Get Recall for Mac",
+     "url": "https://github.com/AsherJN/recall"
+    },
+    {
+     "label": "Career Profile",
+     "url": "https://overwatch.blizzard.com/en-us/career/"
+    }
+   ],
+   "details": "Player · In Menus",
+   "state": "This week · Comp 3–1",
+   "timestamps": {
+    "start": 1798727133
+   },
+   "type": 0
+  },
+  "showoff": {
+   "assets": {
+    "small_image": "https://static.playoverwatch.com/images/pages/career/icons/rank/Rank_UltimateTier.bc416c2102ab21d39b2398fdf7571cc56503ea2c.png",
+    "small_text": "Tank Champion 1 · Damage Bronze 5 · Playing on Mac with Recall"
+   },
+   "buttons": [
+    {
+     "label": "Get Recall for Mac",
+     "url": "https://github.com/AsherJN/recall"
+    },
+    {
+     "label": "Career Profile",
+     "url": "https://overwatch.blizzard.com/en-us/career/"
+    }
+   ],
+   "details": "Player · In Menus",
+   "state": "Best: 53 elims",
+   "timestamps": {
+    "start": 1798727133
+   },
+   "type": 0
+  },
+  "private": {
+   "assets": {
+    "small_image": "https://raw.githubusercontent.com/ayyneya/recall-bnuy/discord-art-1/app/Resources/Discord/MacBadge.png",
+    "small_text": "Playing on Mac with Recall"
+   },
+   "buttons": [
+    {
+     "label": "Get Recall for Mac",
+     "url": "https://github.com/AsherJN/recall"
+    }
+   ],
+   "details": "Player · In Menus",
+   "state": "2 matches today",
+   "timestamps": {
+    "start": 1798727133
+   },
+   "type": 0
+  },
+  "default, in a match": {
+   "assets": {
+    "small_image": "https://static.playoverwatch.com/images/pages/career/icons/rank/Rank_UltimateTier.bc416c2102ab21d39b2398fdf7571cc56503ea2c.png",
+    "small_text": "Tank Champion 1 · Damage Bronze 5 · Playing on Mac with Recall"
+   },
+   "buttons": [
+    {
+     "label": "Get Recall for Mac",
+     "url": "https://github.com/AsherJN/recall"
+    },
+    {
+     "label": "Career Profile",
+     "url": "https://overwatch.blizzard.com/en-us/career/"
+    }
+   ],
+   "details": "Player · In a Match",
+   "state": "Last night · Comp 1–0 · 1 other",
+   "timestamps": {
+    "start": 1798728373
+   },
+   "type": 0
+  },
+  "default, group voice": {
+   "assets": {
+    "small_image": "https://static.playoverwatch.com/images/pages/career/icons/rank/Rank_UltimateTier.bc416c2102ab21d39b2398fdf7571cc56503ea2c.png",
+    "small_text": "Tank Champion 1 · Damage Bronze 5 · Playing on Mac with Recall"
+   },
+   "buttons": [
+    {
+     "label": "Get Recall for Mac",
+     "url": "https://github.com/AsherJN/recall"
+    },
+    {
+     "label": "Career Profile",
+     "url": "https://overwatch.blizzard.com/en-us/career/"
+    }
+   ],
+   "details": "Player · In Group",
+   "state": "In Group Voice",
+   "timestamps": {
+    "start": 1798727133
+   },
+   "type": 0,
+   "party": {
+    "id": "C6DEAC88-B7D4-4486-81D1-FC9DDAB9D85E",
+    "size": [
+     3,
+     5
+    ]
+   }
+  }
+ }
+}

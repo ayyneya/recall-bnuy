@@ -7,7 +7,7 @@
 //! Heroes' names and portraits come from OverFast's public hero list. `--history` is only read, for one rank emblem's
 //! address and its division. Ctrl-C takes the card down.
 
-use ow_presence::card::PresenceTexts;
+use ow_presence::card::{PlayedWith, PresenceTexts};
 use ow_presence::career::history::{CareerHistory, ProfileChange};
 use ow_presence::career::model::{
     CareerCard, CareerHero, CareerIdentity, CareerRank, Heroes, LastSession, ModeStats, Modes,
@@ -17,9 +17,10 @@ use ow_presence::career::overfast;
 use ow_presence::design::catalog::{CardInputs, Known};
 use ow_presence::design::template::*;
 use ow_presence::ipc::{Config, DiscordIpc};
+use ow_presence::settings::STANDARD_APPLICATION_ID;
 use ow_presence::time::Calendar;
 use ow_presence::tracker::{GroupVoice, PresenceState};
-use ow_presence::{cli, now_millis, rules, transport, Millis, APP_NAME};
+use ow_presence::{now_millis, rules, transport, Millis};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::mpsc;
@@ -304,10 +305,13 @@ fn main() {
     eprintln!("{} heroes; a rank emblem: {}", heroes.len(), rank.is_some());
 
     let ipc = (!dry).then(|| {
-        let config = Config::new(cli::STANDARD_APP_ID.into(), transport::default_paths());
+        let config = Config::new(STANDARD_APPLICATION_ID.into(), transport::default_paths());
         DiscordIpc::new(config, |note| eprintln!("  {note}")).expect("can't talk to Discord")
     });
-    let texts = PresenceTexts::app(APP_NAME);
+    // On a Mac the cards read as Recall's own do, which is what they are compared with.
+    let mac = cfg!(target_os = "macos");
+    let played_with = mac.then_some(PlayedWith::RECALL);
+    let texts = PresenceTexts::app(played_with.as_ref(), mac);
     let calendar = Calendar::system();
     let started = now_millis();
     let (profile, history) = player(heroes, rank, started);
@@ -320,14 +324,9 @@ fn main() {
     'all: for _ in 0..rounds {
         for (at, card) in cards.iter().enumerate() {
             let now = now_millis();
-            let mut inputs = CardInputs::new(
-                &history,
-                &texts,
-                &calendar,
-                started - 42 * MINUTE,
-                now,
-                cfg!(target_os = "macos"),
-            );
+            let mut inputs =
+                CardInputs::new(&history, &texts, &calendar, started - 42 * MINUTE, now, mac);
+            inputs.played_with = played_with;
             inputs.place = match card.in_match {
                 true => PresenceState::Match {
                     since: now - 7 * MINUTE,
