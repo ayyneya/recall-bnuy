@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ease {
@@ -161,20 +162,32 @@ pub struct Motion {
     /// A picture is being made: everything has settled.
     pub posed: Cell<bool>,
     busy: Cell<bool>,
+    /// Only endless motion asked, which looks the same at half the frames.
+    calm: Cell<bool>,
     runs: RefCell<HashMap<Key, Run>>,
     starts: RefCell<HashMap<Key, f64>>,
 }
 
 impl Motion {
+    /// Under a 60 Hz screen's 16.7 ms, so the swap waits for the screen.
+    const QUICK: Duration = Duration::from_millis(12);
+    const CALM: Duration = Duration::from_millis(33);
+
     pub fn begin(&self, now: f64, live: bool) {
         self.now.set(now);
         self.live.set(live);
         self.busy.set(false);
+        self.calm.set(false);
     }
 
-    /// Whether anything asked for another frame.
-    pub fn busy(&self) -> bool {
-        self.busy.get()
+    /// How long until the next frame, if anything asked for one: what answers a click or the pointer runs smoothly,
+    /// what never ends (the ribbon, the marching outline) at half that.
+    pub fn next(&self) -> Option<Duration> {
+        if self.busy.get() {
+            Some(Self::QUICK)
+        } else {
+            self.calm.get().then_some(Self::CALM)
+        }
     }
 
     fn settled(&self) -> bool {
@@ -249,8 +262,30 @@ impl Motion {
             };
         }
         if self.live.get() {
-            self.busy.set(true);
+            self.calm.set(true);
         }
         self.now.get()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endless_motion_runs_at_half_the_frames_and_stops_unfocused() {
+        let motion = Motion::default();
+        motion.begin(1.0, true);
+        assert_eq!(motion.next(), None);
+        motion.endless(Loop::Ribbon);
+        assert_eq!(motion.next(), Some(Motion::CALM));
+        motion.toward(("word", 0), 0.0, 0.3, Ease::OUT);
+        motion.toward(("word", 0), 1.0, 0.3, Ease::OUT);
+        assert_eq!(motion.next(), Some(Motion::QUICK));
+
+        motion.begin(1.1, false);
+        motion.endless(Loop::Ribbon);
+        motion.toward(("word", 0), 0.0, 0.3, Ease::OUT);
+        assert_eq!(motion.next(), None);
     }
 }

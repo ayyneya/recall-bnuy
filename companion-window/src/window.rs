@@ -17,10 +17,6 @@ use winit::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-/// Until the next frame while something moves: under a 60 Hz screen's 16.7 ms, so the swap waits for the screen, and
-/// 60 at most on a faster one.
-const FRAME: Duration = Duration::from_millis(12);
-
 pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Discord")
@@ -162,8 +158,8 @@ impl eframe::App for App {
         if !live {
             return;
         }
-        if self.view.motion.busy() {
-            ctx.request_repaint_after(FRAME);
+        if let Some(next) = self.view.motion.next() {
+            ctx.request_repaint_after(next);
         } else if self.view.model.power {
             // The timer turns over on the whole second.
             let left = 1_001 - now.rem_euclid(1_000);
