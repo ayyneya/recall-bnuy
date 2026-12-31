@@ -13,8 +13,9 @@ use ow_presence::career::model::{
 };
 use ow_presence::design::catalog::{CardInputs, Known};
 use ow_presence::design::template::DiscordCardDesign;
+use ow_presence::event::{PresenceEvent, VoiceChannel};
 use ow_presence::time::Calendar;
-use ow_presence::tracker::{GroupVoice, PlayedRun, PresenceState};
+use ow_presence::tracker::{GroupVoice, PlayedRun, PresenceState, PresenceTracker};
 use ow_presence::{rules, Millis};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -29,14 +30,8 @@ const DAY: Millis = 24 * 3_600 * SECOND;
 const EXAMPLE_NAME: &str = "Player";
 
 /// What differs from Swift and is known to: a card, a field of it, and why. The test prints these and lets them
-/// pass; anything else that differs fails it, and so does one listed here that no longer differs.
-const KNOWN: [(&str, &str, &str); 1] = [(
-    "default, group voice",
-    "party.id",
-    // Swift: DiscordPresence.swift, `UUID().uuidString` as the game joins the group's channel. Here: tracker.rs,
-    // `card: random_id()`.
-    "Swift writes the group's random id in capitals, the tracker here in small letters",
-)];
+/// pass; anything else that differs fails it, and so does one listed here that no longer differs. None now.
+const KNOWN: [(&str, &str, &str); 0] = [];
 
 fn seconds<const N: usize>(all: [(&str, i64); N]) -> BTreeMap<String, i64> {
     all.into_iter()
@@ -224,6 +219,36 @@ fn shape(id: &Value) -> Value {
     Value::String(format!("a UUID, version {version}, {case}"))
 }
 
+/// The group's voice as the tracker tells it: the game joins the group's channel and names two others in it. The
+/// party id is the tracker's own (Swift: DiscordPresence.swift, `UUID().uuidString` at that join).
+fn group_of_three(now: Millis) -> GroupVoice {
+    let channel = "reference";
+    let ago = |seconds: Millis| now - seconds * SECOND;
+    let member = |who: &str, time: Millis| PresenceEvent::Member {
+        channel: channel.into(),
+        who: who.into(),
+        time,
+    };
+    let events = [
+        PresenceEvent::VoiceReady(ago(300)),
+        PresenceEvent::Joining {
+            kind: VoiceChannel::Party,
+            id: channel.into(),
+            time: ago(200),
+        },
+        PresenceEvent::Channel(Some(VoiceChannel::Party), ago(199)),
+        member("a@h", ago(198)),
+        member("b@h", ago(197)),
+    ];
+    let mut tracker = PresenceTracker::default();
+    for event in &events {
+        tracker.apply(event);
+    }
+    let group = tracker.group_voice().expect("a group in voice");
+    assert_eq!((group.count, group.channel.as_str()), (3, channel));
+    group
+}
+
 #[test]
 fn the_eight_cards_are_bunnis() {
     let reference: Value = serde_json::from_str(REFERENCE).expect("the reference file is JSON");
@@ -243,11 +268,7 @@ fn the_eight_cards_are_bunnis() {
     let played_with = PlayedWith::RECALL;
     let texts = PresenceTexts::app(Some(&played_with), true);
     let (profile, history) = (example_profile(), example_history(now));
-    let group = GroupVoice {
-        count: 3,
-        channel: "reference".into(),
-        party: ow_presence::random_id(),
-    };
+    let group = group_of_three(now);
 
     // inputs.designs and inputs.place: the ready-made ones in their order, in the menus; then the standard one in a
     // match, and in the group's voice where menus and matches can't be told apart.
