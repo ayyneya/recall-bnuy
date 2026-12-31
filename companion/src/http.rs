@@ -201,14 +201,31 @@ mod real {
     use std::time::Instant;
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-    /// The real thing: rustls with ring and the bundled roots, no cookies, no cache. Kept for the program's life, so
-    /// one look's asks share a connection.
+    /// The real thing: rustls with ring, no cookies, no cache. Kept for the program's life, so one look's asks share
+    /// a connection.
+    // Swift: URLSession also asks through the proxy of System Settings. Here a proxy is taken from the environment
+    // alone (HTTPS_PROXY, ALL_PROXY, NO_PROXY: ureq's own way); the system's setting isn't read yet.
     pub struct Https {
         agent: ureq::Agent,
     }
 
+    /// Whose word a server's certificate is taken on. On a Mac and on Windows the system's, as Swift's URLSession
+    /// has it: a root only that computer knows (a company's or a school's, an antivirus that reads https) is then
+    /// trusted here as there. Elsewhere the roots built into the program, so no certificates need be installed.
+    pub(super) fn trusted() -> RootCerts {
+        if cfg!(any(target_os = "macos", windows)) {
+            RootCerts::PlatformVerifier
+        } else {
+            RootCerts::WebPki
+        }
+    }
+
     impl Https {
         pub fn new() -> Self {
+            Self::trusting(trusted())
+        }
+
+        pub(super) fn trusting(roots: RootCerts) -> Self {
             // The provider is given to this agent alone: nothing is installed for the whole process. rustls marks
             // ring as deprecated for having no post-quantum key exchange; it is kept because it builds with a C
             // compiler alone, on all three systems.
@@ -216,7 +233,7 @@ mod real {
             let ring = Arc::new(rustls::crypto::ring::default_provider());
             let tls = TlsConfig::builder()
                 .provider(TlsProvider::Rustls)
-                .root_certs(RootCerts::WebPki)
+                .root_certs(roots)
                 .unversioned_rustls_crypto_provider(ring)
                 .build();
             let config = ureq::Agent::config_builder()
@@ -479,6 +496,7 @@ mod real_tests {
     use std::net::{TcpListener, TcpStream};
     use std::sync::mpsc::{channel, Receiver};
     use std::thread;
+    use ureq::tls::RootCerts;
 
     /// Answers each request with what `answer` makes of its first line, and tells what was asked (the request's
     /// head, in small letters).
@@ -635,6 +653,142 @@ mod real_tests {
         let said = heard.recv_timeout(WAIT).unwrap();
         assert_eq!(said.first(), Some(&0x16), "a TLS handshake");
         assert!(!said.windows(6).any(|part| part == b"Player"));
+    }
+
+    /// A TLS server on this computer, with the certificate of tests/data/tls (signed by root.der there, which no
+    /// system knows). Answers every ask with "hello". Its address.
+    fn serve_tls() -> String {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+        let certificate = include_bytes!("../tests/data/tls/server.der");
+        let key = include_bytes!("../tests/data/tls/server-key.der");
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.to_vec()));
+        #[allow(deprecated)]
+        let ring = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(ring)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![CertificateDer::from(certificate.to_vec())], key)
+            .unwrap();
+        let config = std::sync::Arc::new(config);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let Ok(mut session) = rustls::ServerConnection::new(config.clone()) else {
+                    return;
+                };
+                let mut tls = rustls::Stream::new(&mut session, &mut stream);
+                // Whoever doesn't trust the certificate hangs up before asking: on to the next.
+                let (mut asked, mut part) = (Vec::new(), [0u8; 1024]);
+                while !asked.windows(4).any(|end| end == b"\r\n\r\n") {
+                    match tls.read(&mut part) {
+                        Ok(count) if count > 0 => asked.extend(&part[..count]),
+                        _ => break,
+                    }
+                }
+                if asked.starts_with(b"GET ") {
+                    let _ = tls.write_all(&answer("200 OK", "", "hello"));
+                    tls.conn.send_close_notify();
+                    let _ = tls.flush();
+                }
+            }
+        });
+        format!("https://127.0.0.1:{port}/hello")
+    }
+
+    /// A certificate as text, the way a file of trusted roots holds it.
+    #[cfg(target_os = "linux")]
+    fn pem(certificate: &[u8]) -> String {
+        const LETTERS: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut text = String::from("-----BEGIN CERTIFICATE-----\n");
+        for (at, three) in certificate.chunks(3).enumerate() {
+            let bits = three
+                .iter()
+                .fold(0, |bits, byte| bits << 8 | usize::from(*byte));
+            let bits = bits << (8 * (3 - three.len()));
+            for sixth in 0..4 {
+                let letter = LETTERS[(bits >> (18 - 6 * sixth)) & 63] as char;
+                text.push(if sixth <= three.len() { letter } else { '=' });
+            }
+            if at % 16 == 15 {
+                text.push('\n');
+            }
+        }
+        text + "\n-----END CERTIFICATE-----\n"
+    }
+
+    #[test]
+    fn whose_certificates_are_trusted() {
+        // The system's on a Mac and on Windows, as URLSession trusts the Keychain; the bundled roots elsewhere.
+        let system = cfg!(any(target_os = "macos", windows));
+        assert_eq!(
+            matches!(real::trusted(), RootCerts::PlatformVerifier),
+            system
+        );
+        assert_eq!(matches!(real::trusted(), RootCerts::WebPki), !system);
+    }
+
+    /// A certificate nobody vouches for gets no answer: from the bundled roots anywhere, and from `Https::new`,
+    /// which on a Mac and on Windows asks the system.
+    #[test]
+    fn a_certificate_nobody_vouches_for_is_refused() {
+        let url = serve_tls();
+        for https in [Https::new(), Https::trusting(RootCerts::WebPki)] {
+            let answer = https.get(&url, WAIT);
+            assert!(matches!(answer, Err(FetchError::NoAnswer(_))), "{answer:?}");
+        }
+    }
+
+    /// The system's certificates with ring, the way a Mac and Windows are asked. Linux never asks so by itself, but
+    /// only here can the tests say what the system trusts: through SSL_CERT_FILE. That is the whole process's, so
+    /// each case runs this test again as a program of its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_systems_certificates_are_asked_with_ring() {
+        const CASE: &str = "OW_PRESENCE_TEST_TRUSTS";
+        let Some(case) = std::env::var_os(CASE) else {
+            let folder = crate::paths::TempFolder::new("tls");
+            let its = &include_bytes!("../tests/data/tls/root.der")[..];
+            let another = &include_bytes!("../tests/data/tls/other-root.der")[..];
+            for (case, root) in [("its root", its), ("another root", another)] {
+                let file = folder.path("root.pem");
+                std::fs::write(&file, pem(root)).unwrap();
+                let again = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "--nocapture"])
+                    .arg("http::real_tests::the_systems_certificates_are_asked_with_ring")
+                    .env(CASE, case)
+                    .env("SSL_CERT_FILE", &file)
+                    .env_remove("SSL_CERT_DIR")
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&again.stderr);
+                assert!(again.status.success(), "{case}: {said}");
+                assert!(
+                    String::from_utf8_lossy(&again.stdout).contains("1 passed"),
+                    "{case}: not run"
+                );
+            }
+            return;
+        };
+        let url = serve_tls();
+        let bundled = Https::trusting(RootCerts::WebPki).get(&url, WAIT);
+        assert!(
+            matches!(bundled, Err(FetchError::NoAnswer(_))),
+            "{bundled:?}"
+        );
+        let system = Https::trusting(RootCerts::PlatformVerifier).get(&url, WAIT);
+        if case == "its root" {
+            let answer = system.expect("trusted by the system, so answered");
+            assert_eq!((answer.status, &answer.body[..]), (200, &b"hello"[..]));
+        } else {
+            let Err(FetchError::NoAnswer(why)) = &system else {
+                panic!("{system:?}");
+            };
+            assert!(why.contains("UnknownIssuer"), "{why}");
+        }
     }
 
     #[test]
