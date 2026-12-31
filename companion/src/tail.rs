@@ -24,13 +24,19 @@ pub struct LogTail {
     partial: Vec<u8>,
     /// What the file looked like from outside at the last look that read all of it: the same again, nothing is new.
     seen: Option<Seen>,
-    /// What is read into, kept from one read to the next.
+    /// What is read into, kept from one read to the next while it is small.
     chunk: Vec<u8>,
+    /// The tests' own: read as before, into the most at every read, with all room kept.
+    #[cfg(test)]
+    as_before: bool,
 }
 
 /// Which file, how long, and when last written.
 type Seen = (Identity, u64, Option<SystemTime>);
+/// The most that is read at once.
 const CHUNK: usize = 65_536;
+/// The least room a read is given, and the most that is kept from one look to the next: several lines' worth.
+const LEAST: usize = 1_024;
 
 #[cfg(unix)]
 type Identity = (u64, u64);
@@ -57,6 +63,8 @@ impl LogTail {
             partial: Vec::new(),
             seen: None,
             chunk: Vec::new(),
+            #[cfg(test)]
+            as_before: false,
         }
     }
 
@@ -98,7 +106,8 @@ impl LogTail {
         self.file = None;
         self.seen = None;
         self.offset = 0;
-        self.partial.clear();
+        // Let go with its room: the line it waited for the end of can have been of any length.
+        self.partial = Vec::new();
         events.push(PresenceEvent::Reset);
     }
 
@@ -122,10 +131,28 @@ impl LogTail {
             return Ok(());
         }
         file.seek(SeekFrom::Start(self.offset))?;
+        #[cfg(test)]
+        if self.as_before {
+            let mut chunk = std::mem::take(&mut self.chunk);
+            chunk.resize(CHUNK, 0);
+            let read = self.read_on(file, &mut chunk, events);
+            self.chunk = chunk;
+            return read;
+        }
+        // Room for what is new and no more: a line or two at nearly every look, the most only for a log met late
+        // or a burst. The small room is kept for the next look; more than that is let go once it is read, and so
+        // is what a long read left `partial` with, where both used to be held for as long as the game ran.
+        let new = meta.len().saturating_sub(self.offset);
+        let room = usize::try_from(new).map_or(CHUNK, |new| new.clamp(LEAST, CHUNK));
         let mut chunk = std::mem::take(&mut self.chunk);
-        chunk.resize(CHUNK, 0);
+        chunk.resize(room, 0);
         let read = self.read_on(file, &mut chunk, events);
-        self.chunk = chunk;
+        if chunk.capacity() <= LEAST {
+            self.chunk = chunk;
+        }
+        if self.partial.capacity() > LEAST {
+            self.partial.shrink_to(LEAST);
+        }
         read
     }
 
@@ -300,5 +327,172 @@ mod tests {
         fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(kinds(tail.poll()), ["Channel(Some(Team))"]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+    /// What a whole log says, read at once: each whole line's event.
+    fn told_by(log: &[u8]) -> Vec<PresenceEvent> {
+        let whole = log.len() - log.iter().rev().take_while(|byte| **byte != b'\n').count();
+        let lines = log[..whole].split(|byte| *byte == b'\n');
+        let events = lines.filter_map(|line| PresenceEvent::parse(&String::from_utf8_lossy(line)));
+        events.collect()
+    }
+
+    /// The room for reading is as large as what is new, and what a long read took is not held after it (it used
+    /// to be, for as long as the game ran).
+    #[test]
+    fn the_room_a_long_read_took_is_let_go() {
+        let dir = folder("room");
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("Overwatch.log");
+        // A log met late: hundreds of kilobytes, a voice line now and then.
+        let mut written = String::new();
+        for second in 0..4000 {
+            written += &other(second);
+            if second % 500 == 0 {
+                written += &line(if second % 1000 == 0 { JOIN } else { LEAVE }, second);
+            }
+        }
+        assert!(written.len() > 4 * CHUNK, "{}", written.len());
+        fs::write(&log, &written).unwrap();
+        let mut tail = LogTail::new(log.clone());
+        let small = |tail: &LogTail| {
+            let partial = tail.partial.capacity() <= LEAST.max(tail.partial.len());
+            tail.chunk.capacity() <= LEAST && partial
+        };
+        let first = tail.poll();
+        assert_eq!((first.len(), &first), (8, &told_by(written.as_bytes())));
+        assert!(
+            small(&tail),
+            "{} and {}",
+            tail.chunk.capacity(),
+            tail.partial.capacity()
+        );
+        // A line or two, as at nearly every look: read into the small room, which is kept.
+        for second in 4000..4010 {
+            append(&log, (other(second) + &line(JOIN, second)).as_bytes());
+            assert_eq!(kinds(tail.poll()), ["Channel(Some(Team))"]);
+            assert_eq!(tail.chunk.capacity(), LEAST);
+            assert!(small(&tail));
+        }
+        // A burst, and a line far longer than any: read whole, and the room let go again.
+        let burst: String = (0..3000).map(other).collect::<String>() + &line(LEAVE, 5000);
+        append(&log, burst.as_bytes());
+        assert_eq!(kinds(tail.poll()), ["Channel(None)"]);
+        assert!(small(&tail));
+        let long = "x".repeat(3 * CHUNK + 17);
+        append(&log, long.as_bytes());
+        assert!(tail.poll().is_empty());
+        assert_eq!(tail.partial.len(), long.len(), "kept until its end comes");
+        assert!(
+            small(&tail),
+            "{} for {}",
+            tail.partial.capacity(),
+            long.len()
+        );
+        append(&log, ("\r\n".to_string() + &line(JOIN, 5001)).as_bytes());
+        assert_eq!(kinds(tail.poll()), ["Channel(Some(Team))"]);
+        assert!(small(&tail) && tail.partial.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Read into a room as large as what is new, a log tells what it told read into the most at every look: the
+    /// same events at the same looks, and the same place kept, whatever is written and however it is broken up.
+    #[test]
+    fn a_log_tells_the_same_whatever_room_it_is_read_into() {
+        use crate::career::overfast::broken::Dice;
+        let dir = folder("rooms");
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("Overwatch.log");
+        let mut sized = LogTail::new(log.clone());
+        let mut before = LogTail::new(log.clone());
+        before.as_before = true;
+        // The same on every run and every system: the dice start where they are told to.
+        let mut dice = Dice::new(0x7A11_2026);
+        let lengths = [
+            0,
+            1,
+            90,
+            LEAST - 1,
+            LEAST,
+            LEAST + 1,
+            5000,
+            CHUNK - 1,
+            CHUNK,
+            CHUNK + 1,
+            2 * CHUNK,
+            3 * CHUNK + 5,
+        ];
+        let (mut second, mut told, mut looks) = (0, 0, 0);
+        // What is written next: lines of every sort, to about a length, the last one now and then left unfinished.
+        let mut more = |dice: &mut Dice| {
+            let about = *dice.pick(&lengths);
+            let mut bytes = Vec::new();
+            while bytes.len() < about {
+                second += 1;
+                match dice.below(12) {
+                    0 => bytes.extend(line(READY, second).bytes()),
+                    1 | 2 => bytes.extend(line(JOIN, second).bytes()),
+                    3 | 4 => bytes.extend(line(LEAVE, second).bytes()),
+                    5 => bytes.extend(line(JOIN, second).replace("\r\n", "\n").bytes()),
+                    6 => bytes.extend(b"\xff\xfe [VoiceChat] broken\r\n"),
+                    7 => bytes.extend(b"\n\r\n\n"),
+                    8 => {
+                        let long = *dice.pick(&[LEAST, CHUNK - 40, CHUNK, 2 * CHUNK + 1]);
+                        bytes.extend(std::iter::repeat_n(b'x', long));
+                        bytes.extend(line(LEAVE, second).bytes());
+                    }
+                    _ => bytes.extend(other(second).bytes()),
+                }
+            }
+            if dice.one_in(3) {
+                let cut = dice.below(bytes.len().min(200) + 1);
+                bytes.truncate(bytes.len() - cut);
+            }
+            bytes
+        };
+        for step in 0..400 {
+            match dice.below(40) {
+                // Started over, replaced by another file, gone.
+                0 => fs::write(&log, more(&mut dice)).unwrap(),
+                1 => {
+                    let _ = fs::remove_file(&log);
+                    fs::write(&log, more(&mut dice)).unwrap();
+                }
+                2 => {
+                    let _ = fs::remove_file(&log);
+                }
+                _ if log.exists() => append(&log, &more(&mut dice)),
+                _ => fs::write(&log, more(&mut dice)).unwrap(),
+            }
+            // Looked at once, or again with nothing new.
+            for _ in 0..1 + dice.below(2) {
+                let (now, was) = (sized.poll(), before.poll());
+                assert!(
+                    now == was,
+                    "step {step}: {:?} but before {:?}",
+                    kinds(now),
+                    kinds(was)
+                );
+                assert_eq!(
+                    (sized.offset, &sized.partial),
+                    (before.offset, &before.partial),
+                    "step {step}"
+                );
+                assert!(
+                    sized.file == before.file && sized.seen == before.seen,
+                    "step {step}"
+                );
+                assert!(sized.chunk.capacity() <= LEAST, "step {step}");
+                assert!(
+                    sized.partial.capacity() <= LEAST.max(sized.partial.len()),
+                    "step {step}"
+                );
+                told += now.len();
+                looks += 1;
+            }
+        }
+        assert!(looks > 500 && told > 2000, "{told} events at {looks} looks");
+        // Read as before, the most room is what stays.
+        assert_eq!(before.chunk.capacity(), CHUNK);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
