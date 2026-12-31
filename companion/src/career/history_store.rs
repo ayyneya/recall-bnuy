@@ -1,13 +1,16 @@
 //! The history's file (Swift: CareerHistoryStore, and CareerHistory's init(from:)).
 
-use super::history::CareerHistory;
+use super::history::{CareerHistory, ProfileChange};
 use crate::design::template::{JsonValue, Readable, Saved, Skipped};
 use crate::paths::write_atomic;
 use crate::time::iso8601;
+use crate::tracker::PlayedRun;
 use crate::Millis;
-use serde::de::DeserializeOwned;
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{DeserializeOwned, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -33,6 +36,8 @@ struct State {
     copy_first: bool,
     /// Nothing is read or written from now on.
     closed: bool,
+    /// The file was read since `current` last gave its memory back.
+    read: bool,
 }
 
 impl CareerHistoryStore {
@@ -49,7 +54,16 @@ impl CareerHistoryStore {
     /// The history as it is now.
     // Swift: a copy (its arrays are shared until one is changed); here the one kept is shared.
     pub fn current(&self) -> Arc<CareerHistory> {
-        self.loaded(&mut self.state())
+        let mut state = self.state();
+        let history = self.loaded(&mut state);
+        let read = std::mem::take(&mut state.read);
+        drop(state);
+        // The file's text and what reading it took are let go: back to the system at once, not held for the hours
+        // until the next read.
+        if read {
+            crate::give_back();
+        }
+        history
     }
 
     pub fn update(&self, change: impl FnOnce(&mut CareerHistory)) {
@@ -57,9 +71,20 @@ impl CareerHistoryStore {
         if state.closed {
             return;
         }
-        let mut value = CareerHistory::clone(&self.loaded(&mut state));
-        change(&mut value);
-        let value = Arc::new(value);
+        let mut value = self.loaded(&mut state);
+        // Changed where it is when nobody else holds it, and copied only when someone does (who then keeps the
+        // history as it was). For that the store lets go of its own hold, but only where the file tells the same
+        // history again: should `change` stop in the middle, what it left half changed is dropped and the file is
+        // read at the next look. A store without a file to write (none, or one it may not write over) keeps its
+        // hold, so the change is made on a copy, and one that stops leaves the history as it was.
+        if self.path.is_some() && !state.keep {
+            state.history = None;
+        }
+        let history = Arc::make_mut(&mut value);
+        change(history);
+        // No room kept for entries to come: the next is a session away.
+        history.runs.shrink_to_fit();
+        history.changes.shrink_to_fit();
         state.history = Some(value.clone());
         let Some(path) = self.path.as_deref().filter(|_| !state.keep) else {
             return;
@@ -117,19 +142,22 @@ impl CareerHistoryStore {
         state.keep = false;
         state.copy_first = false;
         match path.map(|path| (path, fs::read(path))) {
-            Some((path, Ok(data))) => match read(&data) {
-                Some((read, skipped)) => {
-                    state.copy_first = skipped.count > 0;
-                    state.keep = read.v > CareerHistory::FORMAT;
-                    value = read;
+            Some((path, Ok(data))) => {
+                state.read = true;
+                match read(&data) {
+                    Some((read, skipped)) => {
+                        state.copy_first = skipped.count > 0;
+                        state.keep = read.v > CareerHistory::FORMAT;
+                        value = read;
+                    }
+                    // A file that can't be read at all is set aside, not written over.
+                    None => {
+                        let aside = aside(path);
+                        let _ = fs::remove_file(&aside);
+                        let _ = fs::rename(path, &aside);
+                    }
                 }
-                // A file that can't be read at all is set aside, not written over.
-                None => {
-                    let aside = aside(path);
-                    let _ = fs::remove_file(&aside);
-                    let _ = fs::rename(path, &aside);
-                }
-            },
+            }
             // No file yet (or it went): a fresh start. And none at all: memory only.
             Some((_, Err(error))) if error.kind() == ErrorKind::NotFound => {}
             None => {}
@@ -149,11 +177,186 @@ impl CareerHistoryStore {
 }
 
 /// The file's history and what it had to leave out; none when it isn't one at all.
+///
+/// A year's file is nearly all its two long lists, the runs and the changes. Those are read an entry at a time, each
+/// held as values only until the history has it; the little that is left is read as values, as all of it was. So
+/// the file is never held whole as values beside the history made from it. What is read, what is left out and what
+/// is refused are as `whole::read` has them, the reading this took the place of (the tests hold one against the
+/// other).
 fn read(data: &[u8]) -> Option<(CareerHistory, Skipped)> {
-    let json = serde_json::from_slice::<JsonValue>(data).ok()?;
+    let (mut runs, mut changes) = (Long::default(), Long::default());
+    let file = File {
+        runs: &mut runs,
+        changes: &mut changes,
+    };
+    let mut json = serde_json::Deserializer::from_slice(data);
+    let rest = json.deserialize_any(file).ok()?;
+    json.end().ok()?;
     let mut skipped = Skipped::default();
-    let history = CareerHistory::read_counting(&json, &mut skipped)?;
+    // The long lists aren't in the rest, so they read as empty there, with nothing counted.
+    let mut history = CareerHistory::read_counting(&JsonValue::Object(rest?), &mut skipped)?;
+    skipped.count += runs.left_out + changes.left_out;
+    history.runs = runs.entries;
+    history.changes = changes.entries;
+    history.runs.shrink_to_fit();
+    history.changes.shrink_to_fit();
     Some((history, skipped))
+}
+
+/// One of the file's long lists as `list` reads it: the entries that could be read, and how many values were left
+/// out.
+struct Long<T> {
+    entries: Vec<T>,
+    left_out: usize,
+}
+
+impl<T> Default for Long<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            left_out: 0,
+        }
+    }
+}
+
+impl<T: DeserializeOwned> Long<T> {
+    /// The value under the list's name. Under a name that is there twice the last one counts, as in an object
+    /// read whole: what an earlier one gave is forgotten.
+    fn read<'de, A: MapAccess<'de>>(&mut self, object: &mut A) -> Result<(), A::Error> {
+        *self = Self::default();
+        let mut entry = |item: JsonValue| match T::deserialize(&item) {
+            Ok(entry) => self.entries.push(entry),
+            Err(_) => self.left_out += 1,
+        };
+        let listed = object.next_value_seed(Entries(&mut entry))?;
+        // Null is as good as missing; anything else that is no list is empty, and counted.
+        if matches!(listed, Listed::Other) {
+            self.left_out = 1;
+        }
+        Ok(())
+    }
+}
+
+/// Reads the file's outermost value: an object's long lists into `runs` and `changes`, and its other members as
+/// values, the last of each name. None when it isn't an object (and so no history).
+struct File<'a> {
+    runs: &'a mut Long<PlayedRun>,
+    changes: &'a mut Long<ProfileChange>,
+}
+
+impl<'de> Visitor<'de> for File<'_> {
+    type Value = Option<Object>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, _: A) -> Result<Self::Value, A::Error> {
+        // A list is no history, whatever is in it: read or refused, the file is none.
+        Ok(None)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> Result<Self::Value, A::Error> {
+        let mut rest = Object::new();
+        while let Some(key) = object.next_key::<String>()? {
+            match key.as_str() {
+                "runs" => self.runs.read(&mut object)?,
+                "changes" => self.changes.read(&mut object)?,
+                _ => {
+                    let value = object.next_value()?;
+                    rest.insert(key, value);
+                }
+            }
+        }
+        Ok(Some(rest))
+    }
+}
+
+/// What was under a long list's name.
+enum Listed {
+    Null,
+    List,
+    Other,
+}
+
+/// Reads the value under a long list's name: each entry of a list is handed over as values and then let go.
+struct Entries<'a>(&'a mut dyn FnMut(JsonValue));
+
+impl<'de> DeserializeSeed<'de> for Entries<'_> {
+    type Value = Listed;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Listed, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Entries<'_> {
+    type Value = Listed;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> Result<Listed, E> {
+        Ok(Listed::Other)
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Listed, E> {
+        Ok(Listed::Other)
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Listed, E> {
+        Ok(Listed::Other)
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Listed, E> {
+        Ok(Listed::Other)
+    }
+
+    fn visit_str<E>(self, _: &str) -> Result<Listed, E> {
+        Ok(Listed::Other)
+    }
+
+    fn visit_unit<E>(self) -> Result<Listed, E> {
+        Ok(Listed::Null)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, object: A) -> Result<Listed, A::Error> {
+        // Read to its end as values are, so that what is wrong in it is found as before.
+        JsonValue::deserialize(MapAccessDeserializer::new(object))?;
+        Ok(Listed::Other)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Listed, A::Error> {
+        while let Some(item) = list.next_element::<JsonValue>()? {
+            (self.0)(item);
+        }
+        Ok(Listed::List)
+    }
 }
 
 /// Where a file that can't be read at all is put.
@@ -315,6 +518,7 @@ mod tests {
     use super::*;
     use crate::career::history::{HeroHours, Milestone, ProfileChange, SeasonStory};
     use crate::career::model::{CareerRank, LastSession, Modes, Role, Tally};
+    use crate::career::overfast::broken::{self, Dice, Maker, Part};
     use crate::paths::TempFolder;
     use crate::tracker::PlayedRun;
     use serde_json::json;
@@ -866,5 +1070,814 @@ mod tests {
             file.with_file_name("career-history.unreadable.json")
         );
         assert_eq!(CareerHistoryStore::FILE, "career-history.json");
+    }
+    // The file read an entry at a time, held against the reading it took the place of (`whole::read`).
+
+    /// Both readings of one file, which have to agree; what they read.
+    fn both(data: &[u8], case: &str) -> Option<(CareerHistory, Skipped)> {
+        let (by_entry, whole) = (read(data), whole::read(data));
+        if by_entry != whole {
+            let shown = String::from_utf8_lossy(&data[..data.len().min(3000)]);
+            panic!("{case}: read by entry {by_entry:?}\nread whole {whole:?}\nfrom {shown}");
+        }
+        by_entry
+    }
+
+    /// How many files both readings were given, how many of them they read, and what those left out.
+    #[derive(Default)]
+    struct Compared {
+        all: usize,
+        read: usize,
+        /// Files read with something left out, and how much in all.
+        partly: usize,
+        left_out: usize,
+    }
+
+    impl Compared {
+        fn check(&mut self, data: &[u8], case: &str) {
+            self.all += 1;
+            if let Some((_, skipped)) = both(data, case) {
+                self.read += 1;
+                self.partly += usize::from(skipped.count > 0);
+                self.left_out += skipped.count;
+            }
+        }
+
+        /// Enough of each kind for the comparison to mean something: read whole, read in part, refused.
+        fn every_kind(&self, least: usize) -> bool {
+            self.read - self.partly >= least
+                && self.partly >= least
+                && self.all - self.read >= least
+        }
+    }
+
+    fn run_at(hour: i64, matches: Option<i64>) -> PlayedRun {
+        PlayedRun {
+            start: START + hour * HOUR,
+            end: START + hour * HOUR + HOUR / 2,
+            matches,
+            slept: (hour % 7 == 3).then_some(90_500),
+        }
+    }
+
+    /// A change as a look keeps it, with more or less told.
+    fn change_at(hour: i64, dice: &mut Dice) -> ProfileChange {
+        let session = LastSession {
+            competitive: Tally::new(dice.below(9) as i64, dice.below(5) as i64, 1),
+            hero: dice.one_in(2).then(|| "soldier-76".to_string()),
+            rank: dice.one_in(3).then(rank),
+            promoted: dice.one_in(4),
+            ..LastSession::default()
+        };
+        let at = START + hour * HOUR;
+        ProfileChange {
+            season: dice.one_in(2).then_some(25),
+            heroes: numbers(&[("ana", dice.below(4000) as i64), ("juno", 60)]),
+            rank_steps: dice.one_in(3).then_some(1),
+            since: dice.one_in(2).then_some(at - HOUR),
+            rank_moves: dice.one_in(3).then(|| numbers(&[("tank", 1)])),
+            season_high: dice.one_in(5).then(rank),
+            milestone: dice.one_in(6).then(|| Milestone {
+                hero: "ana".into(),
+                hours: 10,
+            }),
+            ranked: dice.one_in(3).then(|| {
+                BTreeMap::from([(
+                    "tank".to_string(),
+                    vec!["gold 3".to_string(), "gold 2".to_string()],
+                )])
+            }),
+            ..ProfileChange::new(at, None, session, &Modes::new(), &Modes::new())
+        }
+    }
+
+    /// One thing a session does to the history.
+    #[derive(Clone)]
+    enum Step {
+        Ran(PlayedRun),
+        Looked(Option<Box<ProfileChange>>, i64),
+        Switched(&'static str),
+        Put(Box<CareerHistory>),
+    }
+
+    impl Step {
+        fn any(hour: i64, dice: &mut Dice) -> Self {
+            match dice.below(12) {
+                0..=4 => {
+                    let matches = dice.one_in(3).then_some(dice.below(9) as i64);
+                    // Now and then the game opened again within the second: the run kept is replaced.
+                    let again = if dice.one_in(8) { 1 } else { 0 };
+                    Step::Ran(run_at(hour - again, matches))
+                }
+                5..=9 => {
+                    let change = dice.one_in(4).then(|| Box::new(change_at(hour, dice)));
+                    Step::Looked(change, 24 + dice.below(3) as i64)
+                }
+                10 => Step::Switched(dice.pick(&["Player-1234", "Alt-5678", "Third-9"])),
+                _ => Step::Put(Box::new(whole())),
+            }
+        }
+
+        fn make(&self, history: &mut CareerHistory, hour: i64) {
+            let now = START + hour * HOUR + HOUR;
+            match self.clone() {
+                Step::Ran(run) => history.ran(run, now),
+                Step::Looked(change, season) => {
+                    let found = [rank()];
+                    let change = change.map(|change| *change);
+                    history.looked(now, Some(season), &found, change, true, now);
+                }
+                Step::Switched(player) => history.switch_player(None, player),
+                Step::Put(whole) => *history = *whole,
+            }
+        }
+    }
+
+    /// A history kept for so many sessions, as its file has it.
+    fn kept_for(sessions: i64, dice: &mut Dice) -> Vec<u8> {
+        let mut history = CareerHistory::default();
+        for hour in 0..sessions {
+            Step::Ran(run_at(hour * 24, Some(hour % 5))).make(&mut history, hour * 24);
+            let change = Box::new(change_at(hour * 24, dice));
+            Step::Looked(Some(change), 25).make(&mut history, hour * 24);
+        }
+        serde_json::to_vec(&history).unwrap()
+    }
+
+    // Files shaped like a history's, written with what no real one has (`broken::Maker`).
+
+    /// The names a member is now and then given in place of its own.
+    const NAMES: [&str; 18] = [
+        "runs",
+        "changes",
+        "season",
+        "seasonSeen",
+        "seasonFollows",
+        "seasonFirst",
+        "seasonPeak",
+        "lastSeason",
+        "looked",
+        "hours",
+        "player",
+        "parked",
+        "v",
+        "start",
+        "end",
+        "at",
+        "session",
+        "",
+    ];
+
+    /// A date, now and then one that is none.
+    fn odd_date(maker: &mut Maker) {
+        let dates = [
+            "2027-01-15T08:00:00Z",
+            "2027-01-15T09:00:00.250Z",
+            "2026-03-01T23:59:59Z",
+            "2027-06-30T00:00:00Z",
+        ];
+        let none = ["2027-01-15 08:00", "soon", "2027-02-30T08:00:00Z"];
+        let wrong = maker.dice.one_in(15);
+        let date = *maker.dice.pick(if wrong { &none[..] } else { &dates[..] });
+        maker.text(date);
+    }
+    /// A small whole number, now and then one of any sort.
+    fn odd_count(maker: &mut Maker) {
+        if maker.dice.one_in(15) {
+            maker.number();
+        } else {
+            let small = maker.dice.below(40).to_string();
+            maker.put(&small);
+        }
+    }
+    fn odd_numbers(maker: &mut Maker) {
+        maker.object(&|maker| {
+            for name in ["ana", "juno", "tank", "competitive"] {
+                if maker.dice.one_in(2) {
+                    maker.member(name, &odd_count);
+                }
+            }
+        });
+    }
+    fn odd_flag(maker: &mut Maker) {
+        let flag = *maker.dice.pick(&["true", "false"]);
+        maker.put(flag);
+    }
+    fn odd_run(maker: &mut Maker) {
+        maker.object(&|maker| {
+            maker.member("start", &odd_date);
+            maker.member("end", &odd_date);
+            if maker.dice.one_in(2) {
+                maker.member("matches", &odd_count);
+            }
+            if maker.dice.one_in(4) {
+                maker.member("slept", &odd_count);
+            }
+        });
+    }
+    fn odd_tally(maker: &mut Maker) {
+        maker.object(&|maker| {
+            for name in ["played", "won", "lost"] {
+                maker.member(name, &odd_count);
+            }
+        });
+    }
+    fn odd_rank(maker: &mut Maker) {
+        let role = *maker
+            .dice
+            .pick(&["tank", "damage", "support", "open", "flex"]);
+        let division = *maker.dice.pick(&["gold", "ultimate", "champion", "mythic"]);
+        maker.object(&|maker| {
+            maker.member("role", &|maker| maker.text(role));
+            maker.member("division", &|maker| maker.text(division));
+            maker.member("tier", &odd_count);
+            maker.member("icon", &|maker| maker.text("https://x/r.png"));
+        });
+    }
+    fn odd_ranks(maker: &mut Maker) {
+        let count = maker.dice.below(3);
+        maker.list(count, &odd_rank);
+    }
+    fn odd_session(maker: &mut Maker) {
+        maker.object(&|maker| {
+            maker.member("competitive", &odd_tally);
+            maker.member("quickplay", &odd_tally);
+            for name in ["eliminations", "deaths", "damage", "healing"] {
+                maker.member(name, &odd_count);
+            }
+            maker.member("promoted", &odd_flag);
+            if maker.dice.one_in(3) {
+                maker.member("rank", &odd_rank);
+            }
+            if maker.dice.one_in(3) {
+                maker.member("hero", &|maker| maker.text("soldier-76"));
+            }
+        });
+    }
+    fn odd_change(maker: &mut Maker) {
+        maker.object(&|maker| {
+            maker.member("at", &odd_date);
+            maker.member("session", &odd_session);
+            maker.member("heroes", &odd_numbers);
+            if maker.dice.one_in(2) {
+                maker.member("season", &odd_count);
+            }
+            if maker.dice.one_in(3) {
+                maker.member("since", &odd_date);
+            }
+            if maker.dice.one_in(3) {
+                maker.member("rankMoves", &odd_numbers);
+            }
+            if maker.dice.one_in(4) {
+                maker.member("seasonHigh", &odd_rank);
+            }
+            if maker.dice.one_in(4) {
+                maker.member("ranked", &|maker| {
+                    maker.object(&|maker| {
+                        maker.member("tank", &|maker| {
+                            maker.list(2, &|maker| maker.text("gold 3"))
+                        });
+                    });
+                });
+            }
+        });
+    }
+    fn odd_hours(maker: &mut Maker) {
+        maker.object(&|maker| {
+            maker.member("since", &odd_date);
+            maker.member("heroes", &odd_numbers);
+            maker.member("seenGames", &odd_numbers);
+            maker.member("seen", &|maker| {
+                maker.object(&|maker| maker.member("competitive", &odd_numbers));
+            });
+            if maker.dice.one_in(2) {
+                maker.member("roles", &odd_numbers);
+            }
+        });
+    }
+    fn odd_story(maker: &mut Maker) {
+        maker.object(&|maker| {
+            maker.member("season", &odd_count);
+            maker.member("first", &odd_ranks);
+            maker.member("peak", &odd_ranks);
+            maker.member("to", &odd_date);
+        });
+    }
+    /// A history, with other players' parts down to `parts` deep.
+    fn odd_history(maker: &mut Maker, parts: usize) {
+        maker.object(&|maker| {
+            let sometimes: [(&str, Part); 10] = [
+                ("season", &odd_count),
+                ("seasonSeen", &odd_date),
+                ("seasonFollows", &odd_flag),
+                ("seasonFirst", &odd_ranks),
+                ("seasonPeak", &odd_ranks),
+                ("lastSeason", &odd_story),
+                ("looked", &odd_date),
+                ("hours", &odd_hours),
+                ("player", &|maker| maker.text("Player-1234")),
+                ("v", &|maker| {
+                    let format = *maker.dice.pick(&["1", "1", "0", "2", "1.0", "2.0", "-4"]);
+                    maker.put(format);
+                }),
+            ];
+            // The long lists first, last or in the middle, and now and then not at all.
+            let lists_at = maker.dice.below(sometimes.len() + 1);
+            for (at, (name, value)) in sometimes.iter().enumerate() {
+                if at == lists_at {
+                    odd_lists(maker);
+                }
+                if maker.dice.one_in(2) {
+                    maker.member(name, value);
+                }
+            }
+            if lists_at == sometimes.len() {
+                odd_lists(maker);
+            }
+            if parts > 0 && maker.dice.one_in(3) {
+                maker.member("parked", &|maker| {
+                    maker.object(&|maker| {
+                        for player in ["Alt-5678", "Third-9"] {
+                            if maker.dice.one_in(2) {
+                                maker.member(player, &|maker| odd_history(maker, parts - 1));
+                            }
+                        }
+                    });
+                });
+            }
+        });
+    }
+    fn odd_lists(maker: &mut Maker) {
+        if !maker.dice.one_in(6) {
+            let count = maker.dice.below(7);
+            maker.member("runs", &|maker| maker.list(count, &odd_run));
+        }
+        if !maker.dice.one_in(6) {
+            let count = maker.dice.below(5);
+            maker.member("changes", &|maker| maker.list(count, &odd_change));
+        }
+    }
+
+    #[test]
+    fn entries_one_at_a_time_read_the_files_no_real_history_is() {
+        // Written by hand: the long lists missing, null, of another kind, twice; what the reading itself refuses,
+        // before, in and after them; the depth past which nothing is read.
+        let run = r#"{"start":"2027-01-15T08:00:00Z","end":"2027-01-15T09:00:00Z","matches":4}"#;
+        let mut cases: Vec<Vec<u8>> = [
+            "",
+            " ",
+            "{}",
+            "[]",
+            "[1,{\"a\":[]}]",
+            "[1,{\"a\":[]},1e999]",
+            "[\"\\ud800\"]",
+            "null",
+            "3",
+            "true",
+            "\"runs\"",
+            r#"{"runs":null,"changes":7}"#,
+            r#"{"runs":7,"changes":null}"#,
+            r#"{"runs":{"a":1},"changes":"x"}"#,
+            r#"{"runs":{"a":1e999}}"#,
+            r#"{"runs":{"a":1,}}"#,
+            r#"{"runs":{"a":"\ud800"}}"#,
+            r#"{"runs":{1:2}}"#,
+            r#"{"runs":true,"changes":2.5}"#,
+            r#"{"runs":[1,null,{},"x",[],true],"changes":[{},3]}"#,
+            r#"{"runs":[],"runs":4,"v":2}"#,
+            r#"{"runs":4,"runs":[],"v":"2.0"}"#,
+            r#"{"runs":[{}],"runs":null}"#,
+            r#"{"runs":null,"runs":[{}]}"#,
+            r#"{"runs":[{},{}],"changes":[3],"runs":[{}],"changes":null}"#,
+            r#"{"v":99,"runs":[1e999]}"#,
+            r#"{"runs":[1e999],"v":99}"#,
+            r#"{"runs":[1,2,"#,
+            r#"{"runs":[1,2],"#,
+            r#"{"runs":[1,2]"#,
+            r#"{"runs":[1 2]}"#,
+            r#"{"runs":[1,]}"#,
+            r#"{"runs":["\ud800"]}"#,
+            r#"{"runs":[]} x"#,
+            r#"{"runs":[]}{}"#,
+            r#"{"runs":[],}"#,
+            r#"{"changes":[{"at":"2027-01-15T08:00:00Z"}],"season":1e999}"#,
+            r#"{"parked":{"a":{"runs":[1]}}}"#,
+            r#"{"parked":{"a":{"runs":[1],"changes":{}}},"runs":[1],"changes":[2,3]}"#,
+            r#"{"parked":{"a":3},"changes":[1]}"#,
+            r#"{"changes":true,"season":"x","hours":[1]}"#,
+            "\u{feff}{\"runs\":[]}",
+            " {\r\n\t\"runs\" : [ ] , \"changes\" : [ ] } \n",
+        ]
+        .into_iter()
+        .map(|case| case.as_bytes().to_vec())
+        .collect();
+        for case in [
+            format!(r#"{{"runs":[{run}]}}"#),
+            format!(r#"{{"runs":[{run},{run},7,{run}]}}"#),
+            format!(r#"{{"runs":[{run}],"runs":[]}}"#),
+            format!(r#"{{"runs":[],"runs":[{run}]}}"#),
+            format!(r#"{{"runs":[{run},5],"runs":{{}}}}"#),
+            format!(r#"{{"changes":[{run}],"runs":[{run}]}}"#),
+            format!(r#"{{"runs":[[{run}]]}}"#),
+            format!(r#"{{"runs":{run}}}"#),
+            format!(r#"{{"Runs":[{run}],"runs ":[{run}]}}"#),
+        ] {
+            cases.push(case.into_bytes());
+        }
+        // Text that isn't, in an entry and in a name.
+        cases.push(b"{\"runs\":[\"\xff\"]}".to_vec());
+        cases.push(b"{\"runs\":[{\"\xff\":1}]}".to_vec());
+        cases.push(b"{\"\xff\":1,\"runs\":[]}".to_vec());
+        // Lists in lists: read down to a depth and no further, in a long list as anywhere else.
+        for deep in [
+            1, 2, 100, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 300,
+        ] {
+            let nest = "[".repeat(deep) + &"]".repeat(deep);
+            let objects = "{\"a\":".repeat(deep) + "1" + &"}".repeat(deep);
+            for inside in [nest, objects] {
+                cases.push(format!(r#"{{"runs":[{inside}]}}"#).into_bytes());
+                cases.push(format!(r#"{{"runs":{inside}}}"#).into_bytes());
+                cases.push(format!(r#"{{"changes":[1,{inside}],"runs":[]}}"#).into_bytes());
+                cases.push(format!(r#"{{"hours":{inside}}}"#).into_bytes());
+                cases.push(format!(r#"{{"parked":{{"a":{{"runs":[{inside}]}}}}}}"#).into_bytes());
+                cases.push(inside.into_bytes());
+            }
+        }
+        let mut compared = Compared::default();
+        for case in &cases {
+            compared.check(case, "by hand");
+        }
+        assert!(
+            compared.every_kind(20),
+            "{} and {} of {}",
+            compared.read,
+            compared.partly,
+            compared.all
+        );
+        // The reading by itself, where the answer is known.
+        let counted = |text: &str| {
+            read(text.as_bytes()).map(|(history, skipped)| (history.runs.len(), skipped.count))
+        };
+        assert_eq!(
+            counted(&format!(r#"{{"runs":[{run},{run},7,{run}]}}"#)),
+            Some((3, 1))
+        );
+        assert_eq!(
+            counted(&format!(r#"{{"runs":[{run},5],"runs":{{}}}}"#)),
+            Some((0, 1))
+        );
+        assert_eq!(
+            counted(&format!(r#"{{"runs":[5,6],"runs":[{run}]}}"#)),
+            Some((1, 0))
+        );
+        assert_eq!(
+            counted(&format!(
+                r#"{{"runs":[5,6],"runs":null,"changes":[{run}]}}"#
+            )),
+            Some((0, 1))
+        );
+        assert_eq!(counted(r#"{"runs":[1e999],"v":99}"#), None);
+        assert_eq!(counted(r#"[1,{"a":[]},1e999]"#), None);
+    }
+
+    #[test]
+    fn entries_one_at_a_time_read_as_the_whole_file_was_read() {
+        // The same inputs on every run and every system: the dice start where they are told to.
+        let mut dice = Dice::new(0x0415_7027_2026);
+        // Files as the program writes them (a few sessions, and a year of them), and the files of the tests above.
+        let year = kept_for(330, &mut dice);
+        assert!(year.len() > 100_000, "{}", year.len());
+        let (history, skipped) = both(&year, "a year").expect("a year's history");
+        assert_eq!(
+            (history.runs.len(), history.changes.len(), skipped.count),
+            (330, 330, 0)
+        );
+        let mut samples = vec![
+            serde_json::to_vec(&whole()).unwrap(),
+            kept_for(3, &mut dice),
+            kept_for(12, &mut dice),
+        ];
+        let texts = [
+            r#"{"runs":[{"start":"2027-01-15T08:00:00Z","end":"2027-01-15T09:00:00Z","matches":2},{"start":"soon"}],"later":true}"#,
+            r#"{"runs":[{"start":"2027-01-15T08:00:00Z","end":"2027-01-15T09:00:00Z","matches":4},{"start":"not a date"}],"changes":[{"at":5}],"looked":"2027-01-15T09:00:00Z"}"#,
+            r#"{"runs":5,"changes":{"at":1},"season":"x","seasonSeen":12,"seasonFollows":"yes","seasonFirst":"gold","seasonPeak":true,"lastSeason":{},"looked":"yesterday","hours":[],"player":7,"parked":[],"v":"2"}"#,
+            r#"{"parked":{"A-1":{"season":3,"runs":[1,2]},"B-2":{"v":7,"parked":{"C-3":{"looked":"2027-01-15T08:00:00Z"}}}}}"#,
+            r#"{"v":2,"runs":[],"season":30}"#,
+        ];
+        samples.extend(texts.map(|text| text.as_bytes().to_vec()));
+        // Each broken: cut, doubled, a byte or a bit changed, a member or an entry gone or twice, a value of
+        // another kind; once, or a few times over.
+        let mut broken = Compared::default();
+        for (at, sample) in samples.iter().enumerate() {
+            broken.check(sample, "a sample file");
+            for round in 0..1200 {
+                let mut file = sample.clone();
+                for _ in 0..1 + dice.below(3) {
+                    broken::once(&mut dice, &mut file);
+                }
+                broken.check(&file, &format!("sample {at}, broken {round}"));
+            }
+        }
+        assert!(
+            broken.all > 9000 && broken.every_kind(500),
+            "{} and {} of {}",
+            broken.read,
+            broken.partly,
+            broken.all
+        );
+        // Files written wrong from the start: half of them still JSON, with kinds, names, dates and numbers no
+        // history has; half with what isn't JSON too.
+        let mut written = Compared::default();
+        for round in 0..5000 {
+            let faulty = round % 2 == 1;
+            let mut file = Maker::write(&mut dice, faulty, &NAMES, &|maker| odd_history(maker, 2));
+            written.check(&file, &format!("written {round}"));
+            if round % 4 == 0 {
+                broken::once(&mut dice, &mut file);
+                written.check(&file, &format!("written {round}, broken"));
+            }
+        }
+        // Nearly every one of these that reads leaves something out: the counts have to agree, not only the history.
+        let refused = written.all - written.read;
+        assert!(
+            written.all == 6250 && written.partly > 2000 && refused > 2000,
+            "{} and {} of {}",
+            written.read,
+            written.partly,
+            written.all
+        );
+        assert!(written.left_out > 5000, "{} left out", written.left_out);
+        // A year's file, broken.
+        let mut long = Compared::default();
+        for round in 0..30 {
+            let mut file = year.clone();
+            broken::once(&mut dice, &mut file);
+            long.check(&file, &format!("a year, broken {round}"));
+        }
+        assert!(
+            long.read >= 5 && long.all - long.read >= 5,
+            "{} of {}",
+            long.read,
+            long.all
+        );
+    }
+
+    // A change made where the history is, held against the copy every change used to make.
+
+    /// The store's `update` as it was: the history copied, the copy changed, kept and written.
+    fn update_on_a_copy(store: &CareerHistoryStore, change: impl FnOnce(&mut CareerHistory)) {
+        let mut state = store.state();
+        if state.closed {
+            return;
+        }
+        let mut value = CareerHistory::clone(&store.loaded(&mut state));
+        change(&mut value);
+        let value = Arc::new(value);
+        state.history = Some(value.clone());
+        let Some(path) = store.path.as_deref().filter(|_| !state.keep) else {
+            return;
+        };
+        if state.copy_first {
+            copy_beside(path);
+            state.copy_first = false;
+        }
+        if write(path, &value) {
+            state.stamp = Some(Stamp::of(path));
+        }
+    }
+
+    /// The files beside a history's, the day in a copy's name left out (midnight may pass between two stores).
+    fn beside_whatever_the_day(file: &Path) -> Vec<String> {
+        let named = beside(file).into_iter().map(|name| {
+            let copy = name.strip_prefix("career-history.kept-");
+            copy.map_or(name.clone(), |_| "career-history.kept".to_string())
+        });
+        named.collect()
+    }
+
+    #[test]
+    fn a_change_writes_the_file_it_always_wrote() {
+        let (_one, in_place_file) = place("history-in-place");
+        let (_other, copied_file) = place("history-on-a-copy");
+        let (in_place, copied) = (open(&in_place_file), open(&copied_file));
+        let mut dice = Dice::new(0x0A9_2026);
+        // Files from outside: an older format, entries this version can't read, a newer format (never written
+        // over), nothing readable at all.
+        let outside = [
+            r#"{"v":0,"season":7,"runs":[{"start":"2027-01-15T08:00:00Z","end":"2027-01-15T09:00:00Z"}]}"#,
+            r#"{"runs":[{"start":"2027-01-15T08:00:00Z","end":"2027-01-15T09:00:00Z","matches":2},{"start":"soon"}],"later":true}"#,
+            r#"{"v":2,"runs":[],"season":30}"#,
+            "not json",
+            "{}",
+        ];
+        let mut readers: Vec<(Arc<CareerHistory>, CareerHistory)> = Vec::new();
+        let (mut written, mut differing) = (0, std::collections::BTreeSet::new());
+        for hour in 0..600 {
+            match dice.below(30) {
+                0 => {
+                    let mut text = dice.pick(&outside).to_string();
+                    // Windows tells a file replaced by its length and time: never the length it had.
+                    let length = |file: &Path| fs::metadata(file).map(|file| file.len()).ok();
+                    while [length(&in_place_file), length(&copied_file)]
+                        .contains(&Some(text.len() as u64))
+                    {
+                        text.push(' ');
+                    }
+                    put(&in_place_file, &text);
+                    put(&copied_file, &text);
+                }
+                1 => {
+                    in_place.erase();
+                    copied.erase();
+                }
+                2 => {
+                    let _ = fs::remove_file(&in_place_file);
+                    let _ = fs::remove_file(&copied_file);
+                }
+                _ => {}
+            }
+            // Now and then someone holds the history through the change (the card being made, an export).
+            if dice.one_in(4) {
+                let held = in_place.current();
+                readers.push((held.clone(), CareerHistory::clone(&held)));
+            }
+            let step = Step::any(hour, &mut dice);
+            in_place.update(|history| step.make(history, hour));
+            update_on_a_copy(&copied, |history| step.make(history, hour));
+            let (one, other) = (fs::read(&in_place_file).ok(), fs::read(&copied_file).ok());
+            assert!(one == other, "the files differ after change {hour}");
+            assert_eq!(
+                *in_place.current(),
+                *copied.current(),
+                "after change {hour}"
+            );
+            assert_eq!(
+                beside_whatever_the_day(&in_place_file),
+                beside_whatever_the_day(&copied_file),
+                "after change {hour}"
+            );
+            // Whoever held the history still has it as it was.
+            assert!(
+                readers.iter().all(|(held, was)| **held == *was),
+                "after change {hour}"
+            );
+            if readers.len() > 3 {
+                readers.clear();
+            }
+            written += usize::from(one.is_some());
+            differing.extend(one);
+        }
+        // The comparison met hundreds of files, most of them different.
+        assert!(
+            written > 400 && differing.len() > 300,
+            "{written} written, {} of them different",
+            differing.len()
+        );
+    }
+
+    #[test]
+    fn a_change_is_made_where_the_history_is_unless_someone_holds_it() {
+        let (_folder, file) = place("history-held");
+        let store = open(&file);
+        let place_of = |store: &CareerHistoryStore| Arc::as_ptr(&store.current());
+        for hour in 0..40 {
+            store.update(|history| history.ran(run_at(hour, None), START));
+        }
+        // Nobody holds it: changed where it is, with no copy made.
+        // (Looked at after each single change: a copy is made while the old one is still there, so never where
+        // the old one is.)
+        let before = place_of(&store);
+        store.update(|history| history.ran(run_at(40, None), START));
+        assert_eq!(place_of(&store), before);
+        store.update(|history| history.looked = Some(START));
+        assert_eq!(place_of(&store), before);
+        // Someone does: theirs stays as it was, the store's is another.
+        let held = store.current();
+        store.update(|history| history.ran(run_at(41, None), START));
+        assert_eq!((held.runs.len(), store.current().runs.len()), (41, 42));
+        assert_ne!(place_of(&store), Arc::as_ptr(&held));
+        assert_eq!(*open(&file).current(), *store.current());
+        // No room is kept for entries to come, after a change as after reading the file.
+        let mut dice = Dice::new(41);
+        store.update(|history| {
+            for hour in 0..41 {
+                history.looked(
+                    START,
+                    Some(25),
+                    &[],
+                    Some(change_at(hour, &mut dice)),
+                    true,
+                    START,
+                );
+            }
+        });
+        for kept in [store.current(), open(&file).current()] {
+            assert_eq!((kept.runs.len(), kept.changes.len()), (42, 41));
+            assert_eq!(kept.runs.capacity(), kept.runs.len());
+            assert_eq!(kept.changes.capacity(), kept.changes.len());
+        }
+        // In memory only, or beside a file that isn't written over: a copy as before, and the same history.
+        let memory = CareerHistoryStore::new(None);
+        memory.update(|history| history.ran(run_at(0, None), START));
+        let held = memory.current();
+        memory.update(|history| history.ran(run_at(1, None), START));
+        assert_eq!((held.runs.len(), memory.current().runs.len()), (1, 2));
+    }
+
+    #[test]
+    fn a_change_that_stops_in_the_middle_leaves_the_history_as_it_was() {
+        let stopped = |store: &CareerHistoryStore| {
+            let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                store.update(|history| {
+                    history.runs.clear();
+                    history.season = Some(99);
+                    panic!("stopped in the middle");
+                });
+            }));
+            assert!(stopped.is_err());
+        };
+        // With a file: what the file has, which is the history as it was.
+        let (_folder, file) = place("history-stopped");
+        let store = open(&file);
+        store.update(|history| history.ran(run_at(0, Some(2)), START));
+        store.update(|history| history.season = Some(25));
+        let (was, written) = (store.current(), on_disk(&file));
+        stopped(&store);
+        assert_eq!(*store.current(), *was);
+        assert_eq!(on_disk(&file), written);
+        store.update(|history| history.looked = Some(START));
+        assert_eq!(store.current().runs, was.runs);
+        assert_eq!(open(&file).current().season, Some(25));
+        // In memory only: nothing half changed, nothing lost.
+        let memory = CareerHistoryStore::new(None);
+        memory.update(|history| history.ran(run_at(0, Some(2)), START));
+        let was = memory.current();
+        stopped(&memory);
+        assert_eq!(*memory.current(), *was);
+        // Beside a newer version's file, which is never written: what was changed in memory since stays.
+        let later = r#"{"v":2,"runs":[],"season":30}"#;
+        put(&file, later);
+        let newer = open(&file);
+        newer.update(|history| history.looked = Some(START));
+        stopped(&newer);
+        assert_eq!(
+            (newer.current().season, newer.current().looked),
+            (Some(30), Some(START))
+        );
+        assert_eq!(on_disk(&file), later);
+    }
+
+    /// The memory this program holds, in kB, where the system tells it this way.
+    fn resident() -> Option<usize> {
+        let status = fs::read_to_string("/proc/self/status").ok()?;
+        let line = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))?;
+        line.trim().strip_suffix("kB")?.trim().parse().ok()
+    }
+
+    #[test]
+    fn what_was_freed_goes_back_to_the_system() {
+        // Blocks of a size the allocator keeps in its own heap, each written to; then every other one freed, so
+        // none of what is free is at the heap's end, where it would go back by itself.
+        const BLOCK: usize = 64 * 1024;
+        let filled = |number: usize| vec![(number % 251) as u8 + 1; BLOCK];
+        let mut blocks: Vec<Vec<u8>> = (0..1024).map(filled).collect();
+        let mut number = 0;
+        blocks.retain(|_| {
+            number += 1;
+            number % 2 == 0
+        });
+        let before = resident();
+        crate::give_back();
+        let after = resident();
+        // Whatever the system, what is still held is as it was.
+        assert_eq!(blocks.len(), 512);
+        for (at, block) in blocks.iter().enumerate() {
+            assert!(*block == filled(2 * at + 1), "block {at}");
+        }
+        // With glibc on Linux the 32 MB freed are the system's again (most of them: other tests run beside this).
+        if cfg!(all(target_os = "linux", target_env = "gnu")) {
+            let (before, after) = (before.expect("/proc"), after.expect("/proc"));
+            assert!(
+                before > after + 16 * 1024,
+                "{before} kB before, {after} kB after"
+            );
+        }
+    }
+}
+
+/// The reading `read` took the place of: the whole file as values, then the history from them. Here as it was, for
+/// the tests to hold the reading by entry against.
+#[cfg(test)]
+mod whole {
+    use super::{CareerHistory, JsonValue, Skipped};
+
+    /// The file's history and what it had to leave out; none when it isn't one at all.
+    pub fn read(data: &[u8]) -> Option<(CareerHistory, Skipped)> {
+        let json = serde_json::from_slice::<JsonValue>(data).ok()?;
+        let mut skipped = Skipped::default();
+        let history = CareerHistory::read_counting(&json, &mut skipped)?;
+        Some((history, skipped))
     }
 }

@@ -55,3 +55,15 @@ pub fn random_id() -> String {
         b & 0xffff_ffff_ffff
     )
 }
+
+/// After a burst of work (a look at the profile, the history read or written) what it freed goes back to the
+/// system. glibc keeps freed memory for the next burst, which here is ten minutes or a night away; the other
+/// systems' allocators hand it back themselves, so there this does nothing.
+pub(crate) fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim takes no pointer and gives none: it only returns free pages of the allocator's own to
+    // the system, under the allocator's own locks, and may be called from any thread at any time.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
