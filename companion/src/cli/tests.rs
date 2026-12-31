@@ -380,6 +380,140 @@ fn telling() {
         short(Path::new("/elsewhere/b.log"), Some(home)),
         "/elsewhere/b.log"
     );
+    // Nor with the name Wine gives the folder after drive_c/users, the login's, below the home folder or not.
+    let below = "drive_c/users/janedoe/Documents/Overwatch/Logs/Overwatch.log";
+    let told = "drive_c/users/<user>/Documents/Overwatch/Logs/Overwatch.log";
+    for (prefix, shown) in [
+        ("/home/someone/.wine", "~/.wine"),
+        ("/mnt/games/pfx", "/mnt/games/pfx"),
+    ] {
+        let short = short(&Path::new(prefix).join(below), Some(home));
+        assert_eq!(Path::new(&short), Path::new(shown).join(told), "{short}");
+        assert!(!short.contains("janedoe"), "{short}");
+    }
+    // The last part is what was asked after, never a login's folder.
+    for whole in [
+        "/pfx/drive_c/users/Overwatch.log",
+        "/pfx/drive_c/users",
+        "/users/me/drive_c/a/b",
+    ] {
+        assert_eq!(
+            Path::new(&short(Path::new(whole), Some(home))),
+            Path::new(whole)
+        );
+    }
+}
+
+/// `status` and `where` tell a log in a Wine prefix without the login's name.
+#[test]
+fn telling_of_a_wine_prefix_names_nobody() {
+    let bench = Bench::new("cli-prefix");
+    let logs = "prefix/drive_c/users/janedoe/Documents/Overwatch/Logs";
+    let log = bench.folder.path(logs).join("Overwatch.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "").unwrap();
+    bench.run(&["log", &log.to_string_lossy()]).unwrap();
+    for command in ["status", "where"] {
+        let said = bench.run(&[command]).unwrap();
+        assert!(!said.contains("janedoe"), "{command}: {said}");
+        let told = said.lines().find(|line| line.contains("Chosen log: "));
+        let told = told.unwrap_or_else(|| panic!("{command}: {said}"));
+        let shown = Path::new("drive_c")
+            .join("users")
+            .join("<user>")
+            .join("Documents");
+        assert!(
+            told.contains(&*shown.to_string_lossy()),
+            "{command}: {said}"
+        );
+        assert!(told.ends_with("Overwatch.log"), "{command}: {said}");
+    }
+}
+
+/// A path that isn't text can't be kept in the settings file: said, and nothing is changed.
+#[test]
+fn a_log_whose_path_is_not_text() {
+    #[cfg(unix)]
+    let odd: OsString = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(b"/tmp/\xff\xfe/Overwatch.log".to_vec())
+    };
+    #[cfg(windows)]
+    let odd: OsString = {
+        use std::os::windows::ffi::OsStringExt;
+        let mut wide: Vec<u16> = r"C:\logs\".encode_utf16().collect();
+        wide.push(0xD800);
+        OsString::from_wide(&wide)
+    };
+    let bench = Bench::new("cli-odd-log");
+    let named = Action::Log(Some(PathBuf::from(odd)));
+    // Before any settings file, and with a log already chosen.
+    for chosen in [None, Some(bench.paths.data.join("Overwatch.log"))] {
+        if let Some(log) = &chosen {
+            bench.run(&["log", &log.to_string_lossy()]).unwrap();
+        }
+        let before = std::fs::read(bench.paths.settings_file()).ok();
+        let mut out = Vec::new();
+        let problem = execute(&named, &bench.paths, &mut out).unwrap_err();
+        assert!(problem.starts_with("that path isn't text"), "{problem}");
+        assert!(out.is_empty(), "nothing is said to have been done");
+        assert_eq!(std::fs::read(bench.paths.settings_file()).ok(), before);
+        assert_eq!(bench.settings().log_path(), chosen);
+    }
+}
+
+/// Two of the player's own cards under one name: the later one is told with its id, the one way to reach it.
+#[test]
+fn two_cards_of_one_name() {
+    let bench = Bench::new("cli-same-name");
+    let code = bench.run(&["card", "code", "show-off"]).unwrap();
+    for _ in 0..3 {
+        bench.run(&["card", "add", code.trim()]).unwrap();
+    }
+    let shelf = cards::read(&bench.settings());
+    let names: Vec<&str> = shelf.mine.iter().map(|card| card.shown_name()).collect();
+    assert_eq!(names, ["Show-off 2", "Show-off 2", "Show-off 2"]);
+    let later = shelf.mine[1].id.clone();
+    let list = bench.run(&["card", "list"]).unwrap();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines[0], "  (yours)    Show-off 2");
+    assert_eq!(lines[1], format!("  (yours)    Show-off 2  (id {later})"));
+    assert_eq!(
+        lines[2],
+        format!("  (yours)    Show-off 2  (id {})", shelf.mine[2].id)
+    );
+    assert_eq!(lines[3], "* default    Default");
+    // By the id the list tells, it is used, shared and removed.
+    bench.run(&["card", "use", &later]).unwrap();
+    assert_eq!(cards::read(&bench.settings()).chosen, later);
+    let list = bench.run(&["card", "list"]).unwrap();
+    assert_eq!(
+        list.lines().nth(1),
+        Some(&*format!("* (yours)    Show-off 2  (id {later})"))
+    );
+    let by_name = bench.run(&["card", "code", "Show-off 2"]).unwrap();
+    assert_eq!(bench.run(&["card", "code", &later]).unwrap(), by_name);
+    bench.run(&["card", "remove", &later]).unwrap();
+    let left = cards::read(&bench.settings());
+    assert_eq!(left.mine.len(), 2);
+    assert!(left.mine.iter().all(|card| card.id != later));
+    // A name that is another card's id reaches that card: the player's own one is told with its id too.
+    let mut settings = bench.settings();
+    let mut shelf = cards::read(&settings);
+    shelf.mine[0].name = "main".into();
+    cards::save(&mut settings, &shelf);
+    settings.save().unwrap();
+    let list = bench.run(&["card", "list"]).unwrap();
+    // Without the mark: which one is in use after the removal isn't this test's.
+    let lines: Vec<&str> = list.lines().map(|line| &line[2..]).collect();
+    assert_eq!(
+        lines[0],
+        format!("(yours)    main  (id {})", shelf.mine[0].id)
+    );
+    assert_eq!(
+        lines[1], "(yours)    Show-off 2",
+        "the one left of that name"
+    );
 }
 
 #[test]

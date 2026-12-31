@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
@@ -237,8 +238,10 @@ pub(super) struct Records {
 struct State {
     /// Each key's JSON as it is kept. What this version doesn't know in the file stays, and is written back.
     values: Object,
-    /// The file as last read or written; none before the first read.
+    /// The file as last read or written; none before the first read, and while it can't be read.
     stamp: Option<Stamp>,
+    /// The file is there and couldn't be read: nothing is written over it.
+    unreadable: bool,
 }
 
 impl Records {
@@ -352,10 +355,21 @@ impl Records {
         if let Some(path) = &self.path {
             let stamp = Stamp::of(path);
             if state.stamp.as_ref() != Some(&stamp) {
-                // A file that isn't there, or isn't this: nothing kept, and the next change is written in its place.
-                let read = fs::read(path).ok();
-                state.values = read.and_then(|data| object(&data)).unwrap_or_default();
-                state.stamp = Some(stamp);
+                match fs::read(path) {
+                    // A file that isn't this: nothing kept, and the next change is written in its place.
+                    Ok(data) => {
+                        state.values = object(&data).unwrap_or_default();
+                        (state.stamp, state.unreadable) = (Some(stamp), false);
+                    }
+                    // No file (or it went): nothing kept.
+                    Err(error) if error.kind() == ErrorKind::NotFound => {
+                        state.values.clear();
+                        (state.stamp, state.unreadable) = (Some(stamp), false);
+                    }
+                    // There but unreadable (permissions, a drive away), as the history's file is told apart: what
+                    // is in memory stays, the file is left as it is, and it is read again next time.
+                    Err(_) => (state.stamp, state.unreadable) = (None, true),
+                }
             }
         }
         state
@@ -378,10 +392,13 @@ impl Records {
         };
         if state.values.is_empty() {
             let _ = fs::remove_file(path);
+        } else if state.unreadable {
+            // It may hold records this run never saw: they aren't written over.
         } else if let Ok(data) = serde_json::to_vec(&state.values) {
             let _ = write_atomic(path, &data);
         }
-        state.stamp = Some(Stamp::of(path));
+        // One that couldn't be read is looked at again next time.
+        state.stamp = (!state.unreadable).then(|| Stamp::of(path));
     }
 }
 
@@ -738,6 +755,58 @@ mod tests {
         held.save_mine(&asked("Player-1234", 2, 404));
         assert_eq!(held.last_code(), Some(404));
         assert!(file.is_dir());
+    }
+
+    /// As the history's file (history_store.rs: there_but_unreadable_nothing_is_kept_or_written_over_it), but what
+    /// was learned stays in memory, as above.
+    #[test]
+    fn there_but_unreadable_it_is_kept_and_nothing_is_written_over_it() {
+        let (_folder, file) = place("records-locked");
+        let records = open(&file);
+        records.save_mine(&whole_record());
+        records.set_aside(|aside| {
+            aside.insert("Alt-5678".into(), asked("Alt-5678", 2, 404));
+        });
+        #[cfg(unix)]
+        let kept = fs::read(&file).unwrap();
+        // A folder in the file's place can be read by no one (the tests may run as one who reads any file): what was
+        // read before it came stays.
+        fs::remove_file(&file).unwrap();
+        fs::create_dir_all(file.join("inside")).unwrap();
+        assert_eq!(records.mine(), Some(whole_record()));
+        assert_eq!(records.waiting("Alt-5678"), Some(asked("Alt-5678", 2, 404)));
+        // The file again, changed meanwhile: read once it can be.
+        fs::remove_dir_all(&file).unwrap();
+        let other = json!({"careerProfile": asked("Player-1234", 5, 200).write()});
+        write_atomic(&file, other.to_string().as_bytes()).unwrap();
+        assert_eq!(records.mine(), Some(asked("Player-1234", 5, 200)));
+        assert_eq!(records.waiting("Alt-5678"), None);
+        // The file's permissions taken away (a run under sudo left it another's).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let allow =
+                |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            write_atomic(&file, &kept).unwrap();
+            allow(0o000);
+            if fs::read(&file).is_err() {
+                let locked = open(&file);
+                assert_eq!(locked.mine(), None);
+                locked.save_mine(&Record::new("Player-1234"));
+                assert_eq!(locked.mine(), Some(Record::new("Player-1234")));
+                allow(0o644);
+                assert_eq!(fs::read(&file).unwrap(), kept, "not written over");
+                assert_eq!(locked.mine(), Some(whole_record()), "read once it can be");
+                assert_eq!(locked.waiting("Alt-5678"), Some(asked("Alt-5678", 2, 404)));
+                // An erase is still one: the file goes, and what is learned after is written again.
+                allow(0o000);
+                locked.erase();
+                assert!(!file.exists());
+                locked.save_mine(&asked("Player-1234", 6, 200));
+                assert_eq!(open(&file).mine(), Some(asked("Player-1234", 6, 200)));
+            }
+            allow(0o644);
+        }
     }
 
     #[test]

@@ -1,0 +1,2 @@
+# Certificates and a key as bytes: never as text with line ends to mend.
+*.der binary

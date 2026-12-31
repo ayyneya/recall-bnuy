@@ -262,17 +262,63 @@ pub fn default_paths() -> Vec<PathBuf> {
 }
 
 /// On a Mac, this user's own temporary folder, which no other account can write to (not /tmp), as Recall has it.
+/// Swift: NSTemporaryDirectory alone. Recall and Discord are started by macOS and so share it; this program is
+/// started in a terminal, which may have a TMPDIR of its own. That one is tried first, then the system's.
 #[cfg(target_os = "macos")]
 pub fn default_paths() -> Vec<PathBuf> {
-    sockets(&[std::env::temp_dir()])
+    sockets(&mac_folders(std::env::temp_dir(), system_temporary()))
+}
+
+/// The folders Discord may listen in on a Mac: this program's temporary folder, and the system's one for this user
+/// when that is another.
+#[cfg(all(unix, any(test, target_os = "macos")))]
+fn mac_folders(temporary: PathBuf, system: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut folders = vec![temporary];
+    if let Some(system) = system {
+        if !folders.contains(&system) {
+            folders.push(system);
+        }
+    }
+    folders
+}
+
+/// The temporary folder macOS keeps for this user (/var/folders/…/T/), whatever TMPDIR says.
+#[cfg(target_os = "macos")]
+fn system_temporary() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut name = vec![0u8; libc::PATH_MAX as usize];
+    let length = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            name.as_mut_ptr().cast(),
+            name.len(),
+        )
+    };
+    // The length counts the closing zero. None, or more than fits: no folder.
+    if length < 2 || length > name.len() {
+        return None;
+    }
+    name.truncate(length - 1);
+    Some(PathBuf::from(std::ffi::OsString::from_vec(name)))
 }
 
 /// Swift: Recall runs on macOS only. Elsewhere Discord listens in the session's folder, or without one in the
 /// temporary folder, which may be /tmp; whose socket it is gets checked on connecting.
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn default_paths() -> Vec<PathBuf> {
-    let run = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty());
-    sockets(&folders(run.map(PathBuf::from), std::env::temp_dir()))
+    let usual = PathBuf::from(format!("/run/user/{}", unsafe { libc::getuid() }));
+    let run = session(std::env::var_os("XDG_RUNTIME_DIR"), usual);
+    sockets(&folders(run, std::env::temp_dir()))
+}
+
+/// The session's folder: the one XDG_RUNTIME_DIR names, or with no name (under su or cron, in a bare shell) the
+/// usual one for this user, /run/user/<uid>, when it is there.
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+fn session(named: Option<std::ffi::OsString>, usual: PathBuf) -> Option<PathBuf> {
+    match named.filter(|named| !named.is_empty()) {
+        Some(named) => Some(PathBuf::from(named)),
+        None => usual.is_dir().then_some(usual),
+    }
 }
 
 /// The folders Discord may listen in off macOS, given the session's folder and the temporary one.
@@ -312,17 +358,65 @@ fn sockets(folders: &[PathBuf]) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    /// Swift: DiscordPresenceTests.socketPlaces.
+    /// Swift: DiscordPresenceTests.socketPlaces. With a TMPDIR of the test's own, the system's folder comes after.
     #[cfg(target_os = "macos")]
     #[test]
-    fn a_mac_looks_in_its_own_temporary_folder_only() {
+    fn a_mac_looks_in_its_own_temporary_folders_only() {
         let paths = default_paths();
-        assert_eq!(paths.len(), 10);
+        let system = system_temporary().expect("the system's temporary folder");
+        assert!(system.is_dir() && !system.starts_with("/tmp"));
+        let folders = mac_folders(std::env::temp_dir(), Some(system.clone()));
+        assert_eq!(paths.len(), folders.len() * 10);
         for (n, path) in paths.iter().enumerate() {
-            assert!(path.starts_with(std::env::temp_dir()));
+            let folder = if n < 10 {
+                std::env::temp_dir()
+            } else {
+                system.clone()
+            };
+            assert!(path.starts_with(folder));
             assert!(!path.starts_with("/tmp"));
-            assert!(path.ends_with(format!("discord-ipc-{n}")));
+            assert!(path.ends_with(format!("discord-ipc-{}", n % 10)));
         }
+    }
+
+    #[test]
+    fn where_discord_listens_on_a_mac() {
+        let own = PathBuf::from("/var/folders/ab/cd/T/");
+        // As macOS starts a program: TMPDIR is the system's folder, with or without its last stroke.
+        for system in ["/var/folders/ab/cd/T/", "/var/folders/ab/cd/T"] {
+            let folders = mac_folders(own.clone(), Some(system.into()));
+            assert_eq!(folders, [own.as_path()]);
+        }
+        // A terminal with a TMPDIR of its own: Discord still listens in the system's.
+        let both = mac_folders("/Users/me/tmp".into(), Some(own.clone()));
+        assert_eq!(both, [Path::new("/Users/me/tmp"), own.as_path()]);
+        let paths = sockets(&both);
+        assert_eq!(paths.len(), 20);
+        assert_eq!(paths[0], PathBuf::from("/Users/me/tmp/discord-ipc-0"));
+        assert_eq!(paths[10], own.join("discord-ipc-0"));
+        // The system tells none: the program's own alone.
+        assert_eq!(mac_folders(own.clone(), None), [own.as_path()]);
+    }
+
+    #[test]
+    fn the_sessions_folder_named_or_the_usual_one() {
+        let there = crate::paths::TempFolder::new("session");
+        let usual = there.path("run-user-1000");
+        std::fs::create_dir_all(&usual).unwrap();
+        let named = |name: &str| Some(std::ffi::OsString::from(name));
+        assert_eq!(
+            session(named("/run/user/77"), usual.clone()),
+            Some("/run/user/77".into())
+        );
+        // No XDG_RUNTIME_DIR, or an empty one: where the system keeps this user's, when it is there.
+        assert_eq!(session(None, usual.clone()), Some(usual.clone()));
+        assert_eq!(session(named(""), usual.clone()), Some(usual.clone()));
+        assert_eq!(session(None, there.path("none")), None);
+        std::fs::write(there.path("a-file"), "").unwrap();
+        assert_eq!(session(None, there.path("a-file")), None);
+        // It comes first, with what is inside it; then the temporary folders.
+        let all = folders(session(None, usual.clone()), "/tmp".into());
+        assert_eq!((all.len(), &all[0], &all[6]), (7, &usual, &"/tmp".into()));
     }
 
     #[test]

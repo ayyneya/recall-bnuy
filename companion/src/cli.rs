@@ -17,7 +17,7 @@ use crate::process::Scanner;
 use crate::settings::{PresenceLevel, Settings};
 use crate::{now_millis, transport, APP_NAME};
 use serde_json::json;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -351,6 +351,12 @@ pub fn execute(action: &Action, paths: &AppPaths, out: &mut dyn Write) -> Result
             change(paths, &mut said, |settings| change_cards(settings, action))?
         }
         Action::Log(log) => {
+            // The settings file is text: a path that isn't can't be kept in it (Settings::set_log_path).
+            if log.as_deref().is_some_and(|log| log.to_str().is_none()) {
+                return Err(
+                    "that path isn't text and can't be kept; name it with --log for one run".into(),
+                );
+            }
             change(paths, &mut said, |settings| {
                 settings.set_log_path(log.as_deref());
                 Ok(match log {
@@ -460,17 +466,22 @@ fn change_cards(settings: &mut Settings, action: &CardAction) -> Result<String, 
     Ok(said)
 }
 
-/// The cards: the one in use marked, each with the id or name `card use` takes.
+/// The cards: the one in use marked, each with the id or name `card use` takes. One of the player's own goes by its
+/// name; when that name reaches another card first (`cards::find`: an earlier card of the same name, or a card
+/// whose id it is), its id is told too.
 fn card_list(settings: &Settings) -> String {
     let shelf = cards::read(settings);
     let in_use = &shelf.in_use().id;
     let mut list = String::new();
     for card in cards::listed(&shelf) {
         let mark = if &card.id == in_use { '*' } else { ' ' };
+        let name = card.shown_name();
         if card.is_ready_made() {
-            list += &format!("{mark} {:<10} {}\n", card.id, card.shown_name());
+            list += &format!("{mark} {:<10} {name}\n", card.id);
+        } else if cards::find(&shelf, name).is_some_and(|found| found.id == card.id) {
+            list += &format!("{mark} {:<10} {name}\n", "(yours)");
         } else {
-            list += &format!("{mark} {:<10} {}\n", "(yours)", card.shown_name());
+            list += &format!("{mark} {:<10} {name}  (id {})\n", "(yours)", card.id);
         }
     }
     list
@@ -588,12 +599,33 @@ fn look(settings: &Settings) -> (bool, Hints) {
     (game.is_some(), hints)
 }
 
-/// A path with the home folder as "~": the account's name stays out of what gets pasted elsewhere.
+/// A path with the home folder as "~", and the folder after a Wine prefix's drive_c/users, which Wine names after
+/// the login, as "<user>": the account's name stays out of what gets pasted elsewhere.
 fn short(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(below) => Path::new("~").join(below).display().to_string(),
-        None => path.display().to_string(),
+        Some(below) => Path::new("~").join(nameless(below)).display().to_string(),
+        None => nameless(path).display().to_string(),
     }
+}
+
+/// The path with "<user>" for the folder that follows drive_c/users, when more follows it (the last part is the
+/// file or folder asked after).
+fn nameless(path: &Path) -> PathBuf {
+    let parts: Vec<&OsStr> = path.iter().collect();
+    let is = |part: &OsStr, name: &str| {
+        let part = part.to_str();
+        part.is_some_and(|part| part.eq_ignore_ascii_case(name))
+    };
+    let user = |at: usize| {
+        at + 1 < parts.len() && is(parts[at - 2], "drive_c") && is(parts[at - 1], "users")
+    };
+    let Some(user) = (2..parts.len()).find(|at| user(*at)) else {
+        return path.to_path_buf();
+    };
+    let mut told: PathBuf = parts[..user].iter().collect();
+    told.push("<user>");
+    told.extend(&parts[user + 1..]);
+    told
 }
 
 /// Whether Discord's socket is there, asked without connecting.

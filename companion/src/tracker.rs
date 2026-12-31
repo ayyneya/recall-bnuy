@@ -306,7 +306,8 @@ impl PresenceTracker {
                         self.party = Some(Party {
                             id: id.clone(),
                             voices: HashSet::new(),
-                            card: random_id(),
+                            // In capitals, as Swift's UUID().uuidString writes it: Discord gets it as it is.
+                            card: random_id().to_uppercase(),
                         });
                     }
                     self.renaming = true;
@@ -792,6 +793,12 @@ mod tests {
         assert_eq!(game.0.group_voice().unwrap().channel, "P");
         let first = game.0.group_voice().unwrap().party;
         assert!(!first.contains('P'), "not the channel's own id");
+        // Swift: UUID().uuidString, a version 4 id in capitals.
+        let lengths: Vec<usize> = first.split('-').map(str::len).collect();
+        assert_eq!(lengths, [8, 4, 4, 4, 12]);
+        let capitals = |c: char| c == '-' || c.is_ascii_digit() || ('A'..='F').contains(&c);
+        assert!(first.chars().all(capitals), "in capitals");
+        assert!(first[14..].starts_with('4'));
         // A match, then the group's channel again: the same party id, and voices kept until named anew.
         game.joining(Team, "T2", 400.0)
             .channel(Some(Team), 401.0)
