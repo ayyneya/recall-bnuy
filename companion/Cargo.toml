@@ -15,7 +15,8 @@ name = "ow-presence"
 path = "src/main.rs"
 
 [dependencies]
-# "termination" also catches SIGTERM/SIGHUP and a closed console window, so the card comes down then too.
+# "termination" also catches SIGTERM and SIGHUP, so the card comes down then too. A closed console window on Windows
+# is main.rs's own to answer: ctrlc answers it at once, and Windows then ends the program before the run is kept.
 ctrlc = { version = "3.5", features = ["termination"] }
 jiff = "1.1.1"
 serde = { version = "1.0.230", features = ["derive"] }
@@ -35,7 +36,7 @@ libc = "0.2"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes", "Win32_System_Threading", "Win32_UI_Shell"] }
 
 [features]
 default = ["net"]
