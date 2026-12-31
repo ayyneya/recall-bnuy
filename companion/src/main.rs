@@ -3,6 +3,7 @@ use ow_presence::cli::{self, Action, RunOptions};
 use ow_presence::paths::AppPaths;
 use ow_presence::APP_NAME;
 use serde_json::Value;
+use std::fmt::Display;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -11,24 +12,24 @@ fn main() -> ExitCode {
     let invocation = match cli::parse(std::env::args_os().skip(1)) {
         Ok(invocation) => invocation,
         Err(problem) => {
-            eprintln!("{problem}\n\nSee `{APP_NAME} --help`.");
+            note(format_args!("{problem}\n\nSee `{APP_NAME} --help`."));
             return ExitCode::from(2);
         }
     };
     // Help and the version need no folders.
     if matches!(invocation.action, Action::Help | Action::Version) {
-        print!(
-            "{}",
-            match invocation.action {
-                Action::Help => cli::USAGE.to_string(),
-                _ => format!("{APP_NAME} {}\n", env!("CARGO_PKG_VERSION")),
-            }
-        );
+        let said = match invocation.action {
+            Action::Help => cli::USAGE.to_string(),
+            _ => format!("{APP_NAME} {}\n", env!("CARGO_PKG_VERSION")),
+        };
+        // Whoever was reading is gone: nothing left to say.
+        let mut out = std::io::stdout().lock();
+        let _ = out.write_all(said.as_bytes()).and_then(|()| out.flush());
         return ExitCode::SUCCESS;
     }
     let Some(paths) = cli::app_paths(invocation.home.as_deref()) else {
-        eprintln!(
-            "no home folder to keep the settings in; name one with --home <dir> or OW_PRESENCE_HOME"
+        note(
+            "no home folder to keep the settings in; name one with --home <dir> or OW_PRESENCE_HOME",
         );
         return ExitCode::FAILURE;
     };
@@ -39,10 +40,17 @@ fn main() -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
-            eprintln!("{problem}");
+            note(problem);
             ExitCode::FAILURE
         }
     }
+}
+
+/// A line on stderr. Whoever read it may be gone (the terminal closed, the other end of a pipe ended): the line is
+/// then lost and the program goes on, where `eprintln!` would stop it, on the main thread before the run is saved,
+/// or on Discord's thread, which would leave the program running without a card.
+fn note(line: impl Display) {
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// The program itself: runs until Ctrl-C, which takes the card down.
@@ -60,7 +68,7 @@ fn run(options: RunOptions, paths: AppPaths) -> Result<(), String> {
         log: options.log,
         assume_running: options.assume_running,
         verbose,
-        notes: Arc::new(|note| eprintln!("{note}")),
+        notes: Arc::new(|line| note(line)),
     });
     let app = match app {
         Ok(app) => app,
@@ -84,13 +92,17 @@ fn run(options: RunOptions, paths: AppPaths) -> Result<(), String> {
         ", the card off (`on` turns it on)"
     };
     if options.assume_running {
-        eprintln!("{APP_NAME} ({level}{power}): taking the game as running");
+        note(format_args!(
+            "{APP_NAME} ({level}{power}): taking the game as running"
+        ));
     } else {
-        eprintln!("{APP_NAME} ({level}{power}): waiting for Overwatch; Ctrl-C quits");
+        note(format_args!(
+            "{APP_NAME} ({level}{power}): waiting for Overwatch; Ctrl-C quits"
+        ));
     }
     app.run(|state| {
         if verbose {
-            eprintln!("{}", told(state));
+            note(told(state));
         }
     });
     Ok(())
