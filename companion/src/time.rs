@@ -21,7 +21,8 @@ impl Calendar {
         }
     }
 
-    /// The computer's zone. Weeks start on Monday unless the settings say otherwise.
+    /// The computer's zone, weeks from Monday: what a card is built with until the app gives its own, with the
+    /// day the system or the settings name (app::first_weekday).
     pub fn system() -> Self {
         Self::new(TimeZone::system(), Weekday::Monday)
     }
@@ -46,6 +47,58 @@ impl Calendar {
             Timestamp::MAX
         });
         stamp.to_zoned_datetime(self.zone.clone())
+    }
+}
+
+/// The day the system's own calendar starts a week on (Swift: Calendar.current.firstWeekday, which follows the
+/// Mac's region and Language & Region's "First day of week").
+// Swift: Foundation, on a Mac only. Here CoreFoundation's calendar on a Mac, which is the one Foundation's wraps;
+// Windows and Linux are not asked, and their weeks start on Monday unless the settings name a day.
+pub fn system_first_weekday() -> Weekday {
+    os::first_weekday().map_or(Weekday::Monday, weekday_from_sunday_one)
+}
+
+/// A weekday as Apple's calendars count them: 1 is Sunday, 7 Saturday. Anything else is Monday.
+fn weekday_from_sunday_one(day: i64) -> Weekday {
+    i8::try_from(day)
+        .ok()
+        .and_then(|day| Weekday::from_sunday_one_offset(day).ok())
+        .unwrap_or(Weekday::Monday)
+}
+
+#[cfg(target_os = "macos")]
+mod os {
+    use std::ffi::c_void;
+
+    // CFIndex is a C long, which on a Mac is as wide as a pointer.
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFCalendarCopyCurrent() -> *const c_void;
+        fn CFCalendarGetFirstWeekday(calendar: *const c_void) -> isize;
+        fn CFRelease(object: *const c_void);
+    }
+
+    /// The user's calendar's first weekday, 1 for Sunday; none when the system gives no calendar.
+    pub fn first_weekday() -> Option<i64> {
+        // SAFETY: the calendar is a copy this function owns: checked for null, read once, and released once before
+        // returning. Neither call keeps the pointer.
+        unsafe {
+            let calendar = CFCalendarCopyCurrent();
+            if calendar.is_null() {
+                return None;
+            }
+            let day = CFCalendarGetFirstWeekday(calendar);
+            CFRelease(calendar);
+            i64::try_from(day).ok()
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod os {
+    /// Not asked here.
+    pub fn first_weekday() -> Option<i64> {
+        None
     }
 }
 
@@ -127,6 +180,20 @@ mod tests {
             Some(1_792_859_467_933)
         );
         assert_eq!(iso8601::read("yesterday"), None);
+    }
+
+    /// Swift: Calendar.firstWeekday counts from Sunday as 1.
+    #[test]
+    fn the_systems_first_weekday() {
+        assert_eq!(weekday_from_sunday_one(1), Weekday::Sunday);
+        assert_eq!(weekday_from_sunday_one(2), Weekday::Monday);
+        assert_eq!(weekday_from_sunday_one(7), Weekday::Saturday);
+        for none in [0, 8, -1, 1_000, i64::MAX] {
+            assert_eq!(weekday_from_sunday_one(none), Weekday::Monday, "{none}");
+        }
+        // A Mac says its own; anywhere else it is Monday.
+        let day = system_first_weekday();
+        assert!(cfg!(target_os = "macos") || day == Weekday::Monday);
     }
 
     #[test]

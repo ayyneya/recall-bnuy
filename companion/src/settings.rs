@@ -120,6 +120,27 @@ impl Stamp {
     }
 }
 
+/// Why the file's values aren't what the file holds, as the last read left it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// Not settings at all: moved to settings.unreadable.json, in place of one set aside before.
+    SetAside,
+    /// There, but it couldn't be read, or couldn't be moved out of the way: left as it is, and nothing is written.
+    Unreadable,
+}
+
+impl Trouble {
+    /// In words, for whoever runs the program. Only the two files' names: a folder has the account's name in it.
+    pub fn said(self) -> &'static str {
+        match self {
+            Trouble::SetAside => {
+                "settings.json could not be read and was set aside as settings.unreadable.json"
+            }
+            Trouble::Unreadable => "settings.json could not be read, and is left as it is",
+        }
+    }
+}
+
 pub struct Settings {
     /// None: kept in memory only (the tests, a dry run).
     path: Option<PathBuf>,
@@ -128,6 +149,8 @@ pub struct Settings {
     changed: bool,
     /// The file is there but couldn't be read, or set aside: it is left as it is, and nothing is written.
     keep: bool,
+    /// What went wrong at the last read, if anything did.
+    trouble: Option<Trouble>,
     stamp: Option<Stamp>,
 }
 
@@ -139,6 +162,7 @@ impl Settings {
             values: Map::new(),
             changed: false,
             keep: false,
+            trouble: None,
             stamp: None,
         }
     }
@@ -153,26 +177,51 @@ impl Settings {
     }
 
     fn read(&mut self) {
+        self.read_with(|path| fs::read(path));
+    }
+
+    /// Reads the file with `read`, which the tests give their own of. A file that can't be read, or isn't settings,
+    /// leaves the values as they were (none, the first time): a slip in a file edited by hand doesn't take the
+    /// level, the BattleTag and the cards from a program that is running. `trouble` says so. After one that was
+    /// set aside, the values from before count as not saved yet.
+    fn read_with(&mut self, read: impl FnOnce(&Path) -> io::Result<Vec<u8>>) {
         let Some(path) = self.path.as_deref() else {
             return;
         };
-        self.values = Map::new();
-        self.changed = false;
-        self.keep = false;
-        match fs::read(path) {
-            Ok(bytes) => match parse(&bytes) {
-                Some(values) => self.values = values,
-                None => self.keep = !set_aside(path),
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            // There but unreadable (permissions, a drive away).
-            Err(_) => self.keep = true,
-        }
+        // The stamp before the file: a write that lands while it is read is seen at the next look, not missed.
         self.stamp = Some(Stamp::of(path));
+        let (values, trouble) = match read(path) {
+            Ok(bytes) => match parse(&bytes) {
+                Some(values) => (Some(values), None),
+                None if set_aside(path) => {
+                    // The file is gone from its place now, and what is held from before is in no file: `save`
+                    // writes it again.
+                    self.stamp = Some(Stamp::of(path));
+                    self.changed |= !self.values.is_empty();
+                    (None, Some(Trouble::SetAside))
+                }
+                None => (None, Some(Trouble::Unreadable)),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (Some(Map::new()), None),
+            // There but unreadable (permissions, a drive away).
+            Err(_) => (None, Some(Trouble::Unreadable)),
+        };
+        if let Some(values) = values {
+            self.values = values;
+            self.changed = false;
+        }
+        self.keep = trouble == Some(Trouble::Unreadable);
+        self.trouble = trouble;
+    }
+
+    /// What went wrong when the file was last read: its values are then the ones from before (none at the first
+    /// read).
+    pub fn trouble(&self) -> Option<Trouble> {
+        self.trouble
     }
 
     /// Reads the file again if it changed since it was read or written (the player edited it): true when it did.
-    /// One look at the file's date; what was set and not saved is let go.
+    /// One look at the file's date; what was set and not saved is let go, unless the file couldn't be read.
     pub fn reload_if_changed(&mut self) -> bool {
         let Some(path) = self.path.as_deref() else {
             return false;
@@ -341,13 +390,19 @@ impl Settings {
         }
     }
 
-    /// The day the player's week starts on: Monday unless the file names another ("sunday").
-    pub fn first_weekday(&self) -> Weekday {
-        let kept = self.text(key::FIRST_WEEKDAY).unwrap_or("").trim();
+    /// The day the player's week starts on, when the file names one ("sunday"); none when it names none, or no day.
+    pub fn named_first_weekday(&self) -> Option<Weekday> {
+        let kept = self.text(key::FIRST_WEEKDAY)?.trim();
         WEEKDAYS
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(kept))
-            .map_or(Weekday::Monday, |(_, day)| *day)
+            .map(|(_, day)| *day)
+    }
+
+    /// The same, with Monday when the file names none. Whoever shows a week asks the system first
+    /// (app::first_weekday).
+    pub fn first_weekday(&self) -> Weekday {
+        self.named_first_weekday().unwrap_or(Weekday::Monday)
     }
 
     pub fn set_first_weekday(&mut self, day: Weekday) {
@@ -626,6 +681,14 @@ mod tests {
             load(r#"{"firstWeekday":7}"#).first_weekday(),
             Weekday::Monday
         );
+        // Named or not: only a day that is named stands in the way of the system's own.
+        let named =
+            |text: &str| load(&json!({"firstWeekday": text}).to_string()).named_first_weekday();
+        assert_eq!(named("Sunday"), Some(Weekday::Sunday));
+        assert_eq!(named("monday"), Some(Weekday::Monday));
+        assert_eq!(named("someday"), None);
+        assert_eq!(load(r#"{"firstWeekday":7}"#).named_first_weekday(), None);
+        assert_eq!(load("{}").named_first_weekday(), None);
         assert_eq!(load(r#"{"logPath":"  "}"#).log_path(), None);
         assert_eq!(load(r#"{"battleTag":12}"#).battle_tag(), "");
         // An empty file, and one Notepad saved.
@@ -712,6 +775,89 @@ mod tests {
         settings.set_level(PresenceLevel::Full);
         assert!(!settings.save().unwrap());
         assert_eq!(fs::read_to_string(&other).unwrap(), "not json");
+    }
+
+    /// While the program runs: a file that stops being settings, or can't be read, doesn't take away what was read
+    /// before, and what happened is there to be told.
+    #[test]
+    fn a_file_that_cant_be_read_later_keeps_what_was_read() {
+        let folder = TempFolder::new("settings-later");
+        let path = file(&folder);
+        let aside = folder.path("config/settings.unreadable.json");
+        let good = r#"{"discordPresenceLevel":"full","battleTag":"Name#1234"}"#;
+        write(&path, good);
+        let mut settings = Settings::load(&path);
+        assert_eq!(settings.trouble(), None);
+        // A slip of the hand: a comma too many.
+        let broken = r#"{"discordPresenceLevel":"custom","battleTag":"Name#1234",}"#;
+        write(&path, broken);
+        assert!(settings.reload_if_changed());
+        assert_eq!(settings.trouble(), Some(Trouble::SetAside));
+        assert_eq!(
+            (settings.level(), settings.battle_tag()),
+            (PresenceLevel::Full, "Name#1234")
+        );
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&aside).unwrap(), broken);
+        assert!(!settings.reload_if_changed(), "told once");
+        // What was kept is in no file now: it is written again, with the next choice or without one.
+        assert!(settings.changed());
+        settings.set_power(false);
+        assert!(settings.save().unwrap());
+        assert_eq!(
+            kept(&path),
+            json!({"discordPresenceLevel": "full", "battleTag": "Name#1234", "discordPresence": false})
+        );
+        // Mended by hand: read as any change.
+        write(&path, good);
+        assert!(settings.reload_if_changed());
+        assert_eq!(settings.trouble(), None);
+        assert!(settings.power());
+        // There, but not to be read (a folder in its place): the values stay, and nothing is written.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir_all(path.join("inside")).unwrap();
+        assert!(settings.reload_if_changed());
+        assert_eq!(settings.trouble(), Some(Trouble::Unreadable));
+        assert_eq!(settings.level(), PresenceLevel::Full);
+        settings.set_level(PresenceLevel::Live);
+        assert!(!settings.save().unwrap());
+        assert!(!settings.reload_if_changed());
+        // Gone is no trouble: a fresh start.
+        fs::remove_dir_all(&path).unwrap();
+        assert!(settings.reload_if_changed());
+        assert_eq!(settings.trouble(), None);
+        assert_eq!(settings.battle_tag(), "");
+        // Read for the first time (a command), there is nothing from before.
+        write(&path, broken);
+        let mut first = Settings::load(&path);
+        assert_eq!(first.trouble(), Some(Trouble::SetAside));
+        assert_eq!(first.level(), PresenceLevel::Live);
+        assert!(!first.changed() && !first.save().unwrap() && !path.exists());
+        // Neither line names a folder.
+        for trouble in [Trouble::SetAside, Trouble::Unreadable] {
+            let said = trouble.said();
+            assert!(said.contains("settings.json") && !said.contains(['/', '\\']));
+        }
+    }
+
+    /// A write that lands just after the file was read is seen at the next look: the file's stamp is taken first.
+    #[test]
+    fn a_write_while_reading_is_not_missed() {
+        let folder = TempFolder::new("settings-race");
+        let path = file(&folder);
+        write(&path, r#"{"discordPresenceLevel":"full"}"#);
+        let mut settings = Settings::in_memory();
+        settings.path = Some(path.clone());
+        settings.read_with(|path| {
+            let bytes = fs::read(path);
+            // Another length, so the change shows whatever the clock's grain.
+            write(path, r#"{"discordPresenceLevel":"normal"}"#);
+            bytes
+        });
+        assert_eq!(settings.level(), PresenceLevel::Full);
+        assert!(settings.reload_if_changed());
+        assert_eq!(settings.level(), PresenceLevel::Normal);
+        assert!(!settings.reload_if_changed());
     }
 
     #[test]

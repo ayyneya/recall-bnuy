@@ -136,6 +136,10 @@ What `--verbose` and `status` print never includes your BattleTag, names or what
 | Windows | `%APPDATA%\ow-presence` | the same |
 | Linux | `$XDG_CONFIG_HOME/ow-presence` (`~/.config`) | `$XDG_DATA_HOME/ow-presence` (`~/.local/share`) |
 
+A card's weeks start on the day the system's calendar starts them on a Mac, as in Recall, and on Monday on Windows
+and Linux. To name the day yourself, put `"firstWeekday": "sunday"` (a weekday's English name) in `settings.json`;
+no command sets it.
+
 `--home <dir>` or `OW_PRESENCE_HOME` puts both in one folder. `export` writes one CSV file where you say, or into
 Downloads. `erase --everything --yes` removes all of the above.
 

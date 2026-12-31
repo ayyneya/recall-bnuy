@@ -56,8 +56,18 @@ impl SleepWatch {
     }
 
     /// The loop was held up by its own work (a slow disk, a lookup): the time since the last pass isn't sleep.
-    pub fn held(&mut self, now: Millis) {
-        self.last = Some(now);
+    /// `worked` is how long that work took by a clock that stands still while the computer sleeps (the steady one,
+    /// on a Mac and on Linux). When the wall clock moved further than that, the computer slept during the work:
+    /// only the work is forgiven, and the next pass tells the rest as the sleep it was.
+    // Swift: macOS tells of every sleep, whenever it begins. On Windows the steady clock runs through sleep, so
+    // one that begins during the loop's own work (a few milliseconds of each pass) still passes for work there.
+    pub fn held(&mut self, now: Millis, worked: Millis) {
+        self.last = Some(match self.last {
+            Some(last) if now.saturating_sub(last) > worked.max(0).saturating_add(self.limit) => {
+                last.saturating_add(worked.max(0))
+            }
+            _ => now,
+        });
     }
 }
 
@@ -128,7 +138,7 @@ mod tests {
         assert_eq!(watch.pass(START - 3_600_000 + 2_000), None);
         assert!(watch.pass(START).is_some());
         // A lookup took a minute.
-        watch.held(START + 60_000);
+        watch.held(START + 60_000, 60_000);
         assert_eq!(watch.pass(START + 61_000), None);
         // Times no clock gives don't break it.
         assert_eq!(watch.pass(Millis::MIN), None);
@@ -136,6 +146,42 @@ mod tests {
             watch.pass(Millis::MAX).map(|gap| gap.length()),
             Some(Millis::MAX)
         );
+    }
+
+    /// The computer went to sleep while the loop was at work: the steady clock tells the work from the sleep.
+    #[test]
+    fn a_sleep_during_the_loops_own_work_is_still_told() {
+        let night = 8 * 3_600_000;
+        let mut watch = SleepWatch::new();
+        watch.pass(START);
+        // Five milliseconds of work, and the wall clock eight hours on.
+        watch.held(START + night, 5);
+        let gap = watch.pass(START + night + 1_000).unwrap();
+        assert_eq!(
+            gap,
+            Gap {
+                from: START + 5,
+                to: START + night + 1_000
+            }
+        );
+        assert!(gap.ends_match());
+        // Told once.
+        watch.held(START + night + 1_002, 2);
+        assert_eq!(watch.pass(START + night + 2_000), None);
+        // Work the wall clock agrees with, however long, is work; so is anything within the limit beyond it.
+        watch.held(START + night + 302_000, 300_000);
+        assert_eq!(watch.pass(START + night + 303_000), None);
+        watch.held(START + night + 303_000 + SleepWatch::LIMIT, 0);
+        assert_eq!(
+            watch.pass(START + night + 304_000 + SleepWatch::LIMIT),
+            None
+        );
+        // Before any pass, and with a clock that ran backwards, nothing is told.
+        let mut watch = SleepWatch::new();
+        watch.held(START, 0);
+        assert_eq!(watch.pass(START + 1_000), None);
+        watch.held(START - 5_000, -3);
+        assert_eq!(watch.pass(START - 4_000), None);
     }
 
     #[test]

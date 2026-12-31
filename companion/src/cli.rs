@@ -380,7 +380,14 @@ fn change(
     with: impl FnOnce(&mut Settings) -> Result<String, String>,
 ) -> Result<(), String> {
     let mut settings = Settings::load(paths.settings_file());
-    let done = with(&mut settings)?;
+    // A file that wasn't settings was set aside as it was read, and this command starts a new one: said, whatever
+    // becomes of the command, so the level, the BattleTag and the cards in the old one aren't gone without a word.
+    let aside = (settings.trouble() == Some(crate::settings::Trouble::SetAside))
+        .then(|| crate::settings::Trouble::SetAside.said());
+    let done = with(&mut settings).map_err(|problem| match aside {
+        Some(aside) => format!("{problem} ({aside})"),
+        None => problem,
+    })?;
     // A settings file that couldn't be read is kept as it is, and nothing is written over it.
     let changed = settings.changed();
     let written = settings
@@ -388,6 +395,9 @@ fn change(
         .map_err(|error| format!("can't save the settings: {error}"))?;
     if changed && !written {
         return Err("the settings file can't be read, so it is left as it is".into());
+    }
+    if let Some(aside) = aside {
+        said.push_str(&format!("{aside}; a new one is started.\n"));
     }
     said.push_str(&done);
     said.push('\n');
@@ -523,6 +533,10 @@ fn status(paths: &AppPaths) -> String {
     for (name, value) in lines {
         said += &format!("{:<12} {value}\n", format!("{name}:"));
     }
+    // What is told above is then not what the file holds: said, by the files' names alone.
+    if let Some(trouble) = settings.trouble() {
+        said += &format!("{}.\n", trouble.said());
+    }
     said
 }
 
@@ -609,7 +623,7 @@ fn export(paths: &AppPaths, to: Option<&Path>) -> Result<PathBuf, String> {
     let none = Heroes::new();
     let profile = kept_profile(paths, &settings, &history);
     let heroes = profile.as_ref().map_or(&none, |profile| &profile.heroes);
-    let calendar = app::calendar(settings.first_weekday());
+    let calendar = app::calendar(app::first_weekday(&settings));
     let roots = Roots::system();
     app::export(&history.current(), heroes, &calendar, to, &roots)
         .map_err(|error| format!("can't write the sessions: {error}"))

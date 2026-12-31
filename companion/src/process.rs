@@ -77,6 +77,23 @@ impl Scanner {
         self.game
     }
 
+    /// Whether the system said when the found game started. When it didn't, `Game.started` is only when it was
+    /// first seen: good for telling one run from the next, not for telling which of the log's lines are this run's.
+    pub fn start_known(&self) -> bool {
+        self.started.is_some()
+    }
+
+    /// A scanner that has found this game without being told when it started (Windows, for a game it may not ask).
+    #[cfg(test)]
+    pub(crate) fn found_without_start(game: Game) -> Self {
+        Self {
+            processes: os::Processes::new().expect("the process list"),
+            game: Some(game),
+            started: None,
+            prefix: None,
+        }
+    }
+
     /// The Wine prefix the found game runs in, from its own environment: where its log is, whatever started it.
     /// None on Windows, when the game isn't running under Wine, and when the system keeps the environment to itself:
     /// the log is then looked for in the known places (locate.rs).
@@ -347,6 +364,16 @@ mod tests {
     }
 
     #[test]
+    fn a_start_the_system_didnt_tell_is_not_known() {
+        assert!(!Scanner::new().unwrap().start_known(), "nothing found yet");
+        let game = Game {
+            pid: 7,
+            started: 1_792_000_000_000,
+        };
+        assert!(!Scanner::found_without_start(game).start_known());
+    }
+
+    #[test]
     fn the_newest_of_several() {
         let seen = |pid, started| Seen { pid, started };
         let games = [
@@ -418,6 +445,7 @@ mod tests {
         let mut scanner = Scanner::new().unwrap();
         let game = scanner.look();
         let again = scanner.look();
+        let start_known = scanner.start_known();
         let found_prefix = scanner.prefix().map(Path::to_path_buf);
         child.kill().unwrap();
         child.wait().unwrap();
@@ -425,6 +453,7 @@ mod tests {
 
         let game = game.expect("the process list shows the test's own child");
         assert_eq!(game.pid, child.id());
+        assert!(start_known, "the system says when it started");
         let age = crate::now_millis() - game.started;
         assert!((-2_000..120_000).contains(&age), "started {age} ms ago");
         assert_eq!(again, Some(game));

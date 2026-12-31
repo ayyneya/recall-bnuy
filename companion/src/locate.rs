@@ -168,6 +168,26 @@ fn chosen(log: &Path) -> Candidate {
     }
 }
 
+/// What the game is played with, for the card's words: the place's own kind, and for a log the player named, the
+/// kind of the prefix it lies in when it is where the game writes it in one. Naming Recall's own log by hand
+/// doesn't make the card another's. The candidate itself stays "Chosen log" for whoever says where the log is.
+// Swift: Recall knows its own folder and always names itself.
+pub fn played_kind(roots: &Roots, found: &Candidate) -> Kind {
+    if found.kind != Kind::Chosen {
+        return found.kind;
+    }
+    // `--log` may name it from the folder the program was started in.
+    let log = std::path::absolute(&found.log).unwrap_or_else(|_| found.log.clone());
+    // <prefix>/drive_c/users/<user>/Documents/Overwatch/Logs/Overwatch.log
+    let mut above = log.ancestors().skip(6);
+    match (above.next(), above.next()) {
+        (Some(drive), Some(prefix)) if drive.file_name().is_some_and(|name| name == "drive_c") => {
+            kind_of(roots, prefix).0
+        }
+        _ => Kind::Chosen,
+    }
+}
+
 /// `--recall-root` may name the data folder itself or the folder it was put in.
 fn in_recall(root: &Path) -> Vec<Candidate> {
     let inside = root.join(RECALL_FOLDER);
@@ -769,6 +789,47 @@ mod tests {
             recall_root: Some(root.to_path_buf()),
             ..Hints::default()
         }
+    }
+
+    /// A log named by the player is still the launcher's whose prefix it lies in, for the card's words; its label
+    /// stays the player's choice.
+    #[test]
+    fn a_named_log_in_a_known_prefix_is_that_launchers() {
+        let computer = Computer::new(Os::Mac);
+        let named = |log: PathBuf| {
+            let hints = Hints {
+                log: Some(log),
+                ..Hints::default()
+            };
+            let found = computer.find(&hints).unwrap();
+            assert_eq!(found.label(), "Chosen log");
+            computer.search(&hints, |roots, _| played_kind(roots, &found))
+        };
+        let support = "Library/Application Support";
+        let in_prefix = format!("drive_c/users/crossover/{USER_LOG}");
+        let recall = computer.at(&format!("{support}/Overwatch2Mac/environment/{in_prefix}"));
+        assert_eq!(named(recall.clone()), Kind::Recall);
+        let bottle = format!("{support}/CrossOver/Bottles/Games/{in_prefix}");
+        assert_eq!(named(computer.at(&bottle)), Kind::CrossOver);
+        // A moved Recall folder is known by the file Recall leaves in it.
+        computer.file("drive/Games/.overwatch-2-mac-owner", "");
+        let moved = computer.at(&format!("drive/Games/environment/{in_prefix}"));
+        assert_eq!(named(moved), Kind::Recall);
+        // Anywhere else, or not where the game writes it in a prefix: the player's own, and no launcher's.
+        assert_eq!(named(computer.at("Overwatch.log")), Kind::Chosen);
+        assert_eq!(named(PathBuf::from("Overwatch.log")), Kind::Chosen);
+        let copy = format!("{support}/Overwatch2Mac/environment/drive_c/Overwatch.log");
+        assert_eq!(named(computer.at(&copy)), Kind::Chosen);
+        let other = computer.at(&format!("Games/other/{in_prefix}"));
+        assert_ne!(named(other), Kind::Recall);
+        // A place found by itself keeps its own kind.
+        fs::create_dir_all(recall.parent().unwrap()).unwrap();
+        let found = computer.find(&Hints::default()).unwrap();
+        assert_eq!(found.kind, Kind::Recall);
+        assert_eq!(
+            computer.search(&Hints::default(), |roots, _| played_kind(roots, &found)),
+            Kind::Recall
+        );
     }
 
     /// Swift: DiscordPresenceTests.location, with the folder Recall's was put in besides.

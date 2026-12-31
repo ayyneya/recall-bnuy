@@ -3,9 +3,10 @@
 //!
 //! Swift: Recall's main thread, told by macOS when the game opens and closes, with queues and timers around it.
 //! Here one loop on one thread (`App::run`). While no game runs it wakes every three seconds to look for one, and
-//! for a change of the settings file, and does nothing else. While the game runs it reads the log once a second and
-//! wakes for the card's next change. What the profile's thread and Discord's connection have to say comes in over
-//! one channel, which wakes the loop; so do the commands of whatever drives the app (`Remote`).
+//! for a change of the settings file, and does nothing else. While the game runs it reads the log once a second,
+//! looks whether the game is still there, and wakes for the card's next change. What the profile's thread and
+//! Discord's connection have to say comes in over one channel, which wakes the loop; so do the commands of whatever
+//! drives the app (`Remote`).
 //!
 //! Not ported: everything about the window (the studio, the Escape key, previews), the mainland-China block (Recall
 //! knows its region; this doesn't), Recall's own look at its game's processes, and Uninstall to the Trash
@@ -22,14 +23,14 @@ use crate::career::history::{CareerHistory, CareerHistoryStore};
 use crate::career::model::{CareerCard, Heroes};
 use crate::career::overfast;
 use crate::career::profile::{CareerProfile, Erased, Status};
-use crate::design::template::DiscordCardShelf;
+use crate::design::template::{DiscordCardShelf, LineOne};
 use crate::http::Fetch;
 use crate::ipc::{Config, DiscordIpc};
 use crate::locate::{self, Candidate, Hints, Roots};
 use crate::paths::{self, AppPaths, Os};
 use crate::presence::{Live, LogState, Presence, Sink};
 use crate::process::{Game, Scanner};
-use crate::settings::{PresenceLevel, Settings, STANDARD_APPLICATION_ID};
+use crate::settings::{self, PresenceLevel, Settings, Trouble, STANDARD_APPLICATION_ID};
 use crate::sleep::SleepWatch;
 use crate::time::Calendar;
 use crate::words::text;
@@ -44,9 +45,9 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How often the game is looked for (or, found, whether it's still there), and the settings file for a change.
+/// How often the game is looked for, and the settings file and the system's days for a change.
 pub const SCAN: Duration = Duration::from_secs(3);
-/// How often the running game's log is read.
+/// How often the running game's log is read, and the game itself looked at: is it still there.
 pub const LOG: Duration = Duration::from_secs(1);
 /// The card's timers are set a twentieth of a second late (Swift: DiscordPresence.refresh).
 const LATE: Duration = Duration::from_millis(50);
@@ -58,6 +59,8 @@ const MOST_CATCH_UPS: u8 = 2;
 /// What an erase took can be put back for this long.
 pub const UNDO: Millis = 10_000;
 /// The settings' key a command line sets to have a running instance erase what is remembered (the time it asked).
+/// The instance takes the key out again once it has seen it, and erases only for a request made since it started
+/// and later than the last one it saw: a settings file put back as it once was asks nothing.
 // Swift: the window's Erase button is in the app itself. Here the command line is another process, and the
 // settings file is the one thing both read.
 pub const ERASE_ASKED: &str = "eraseAsked";
@@ -304,13 +307,19 @@ pub enum Watch {
     Assumed(Game),
     /// Not looked for: whoever drives the app tells it (the tests).
     Told,
+    /// Whatever this says is running, asked at each look (the tests).
+    Asked(Box<dyn FnMut() -> Option<Game>>),
 }
+
+/// Asked for the system's own days: its time zone, and the day its weeks start on.
+pub type Days = Box<dyn Fn() -> (TimeZone, Weekday)>;
 
 /// The parts the tests give their own of.
 pub struct Parts {
     pub roots: Roots<'static>,
     pub fetch: Arc<dyn Fetch>,
     pub watch: Watch,
+    pub days: Days,
 }
 
 impl Parts {
@@ -330,6 +339,7 @@ impl Parts {
             roots: Roots::system(),
             fetch: network(),
             watch,
+            days: Box::new(|| (TimeZone::system(), crate::time::system_first_weekday())),
         })
     }
 }
@@ -367,6 +377,7 @@ pub struct App {
     presence: Presence<Out>,
     watch: Watch,
     roots: Roots<'static>,
+    days: Days,
     sleep: SleepWatch,
     events: Sender<Event>,
     inbox: Receiver<Event>,
@@ -382,8 +393,17 @@ pub struct App {
     tag: String,
     shelf: DiscordCardShelf,
     log_path: Option<PathBuf>,
+    /// The days the card was last given: the system's zone, and the week's first day (the settings' own, or the
+    /// system's).
+    zone: TimeZone,
     first_weekday: Weekday,
-    erase_asked: Option<Value>,
+    /// When this instance started, and the latest request to erase it has seen (ERASE_ASKED).
+    started: Millis,
+    erase_seen: Option<Millis>,
+    /// What the connection to Discord scrambles the account's id with: the settings' own, as read at the start.
+    salt: Option<String>,
+    /// The settings file's trouble that was last said, so that it is said once.
+    trouble_told: Option<Trouble>,
 
     /// The game the card was started for.
     game: Option<Game>,
@@ -422,10 +442,15 @@ impl App {
 
     pub fn with(setup: Setup, parts: Parts) -> Result<Self, Problem> {
         let other = |what: &str, error: io::Error| Problem::Other(format!("{what}: {error}"));
+        // Before the lock is taken: whoever finds this instance running asks it later than this.
+        let started = now_millis();
         let instance = Instance::take(&setup.paths.data)
             .map_err(|error| other("can't use the data folder", error))?
             .ok_or(Problem::AlreadyRunning)?;
         let mut settings = Settings::load(setup.paths.settings_file());
+        if let Some(trouble) = settings.trouble() {
+            (setup.notes)(trouble.said());
+        }
         let level = setup.level.unwrap_or(settings.level());
         let (events, inbox) = mpsc::channel();
         let os = parts.roots.os;
@@ -437,6 +462,7 @@ impl App {
             parts.fetch,
         )
         .map_err(|error| other("can't start the profile's thread", error))?;
+        let mut salt = None;
         let out = match setup.output {
             Output::Cards(print) => Out::Cards(print),
             Output::Discord => {
@@ -445,6 +471,7 @@ impl App {
                     transport::default_paths(),
                 );
                 config.salt = settings.account_salt();
+                salt = Some(config.salt.clone());
                 let (notes, woken) = (setup.notes.clone(), events.clone());
                 let ipc = DiscordIpc::new(config, move |note| {
                     notes(note);
@@ -475,8 +502,9 @@ impl App {
         let shelf = cards::read(&settings);
         let now = now_millis();
         presence.update_design(shelf.in_use().clone(), now);
-        let first_weekday = settings.first_weekday();
-        presence.update_calendar(calendar(first_weekday), now);
+        let (zone, system_day) = (parts.days)();
+        let first_weekday = settings.named_first_weekday().unwrap_or(system_day);
+        presence.update_calendar(Calendar::new(zone.clone(), first_weekday), now);
         // The salt, made the first time Discord is talked to, is kept at once.
         let _ = settings.save();
         let profile_state = ProfileState {
@@ -491,6 +519,7 @@ impl App {
             presence,
             watch: parts.watch,
             roots: parts.roots,
+            days: parts.days,
             sleep: SleepWatch::new(),
             events,
             inbox,
@@ -503,8 +532,12 @@ impl App {
             tag: settings.battle_tag().to_string(),
             shelf,
             log_path: settings.log_path(),
+            zone,
             first_weekday,
-            erase_asked: settings.value(ERASE_ASKED).cloned(),
+            started,
+            erase_seen: None,
+            salt,
+            trouble_told: settings.trouble(),
             game: None,
             found: None,
             looks: 0,
@@ -530,6 +563,8 @@ impl App {
     /// The program opens: what the profile holds is read for whoever shows it, and sessions still waiting for
     /// their records get a look.
     fn start(&mut self) {
+        // A request to erase left in the file from before this start is none any more.
+        self.erase_if_asked(now_millis());
         self.refresh_profile();
         if self.uses_profile() && self.power {
             let waiting = self.history.current();
@@ -550,24 +585,32 @@ impl App {
         let mut scan_at = Instant::now();
         while !self.quit {
             let now = now_millis();
+            let began = Instant::now();
             self.woke(now);
             if Instant::now() >= scan_at {
                 scan_at = Instant::now() + SCAN;
                 self.look_around(now);
+            } else if self.game.is_some() {
+                // Swift: macOS tells Recall the moment the game's process ends. Here a game that is followed is
+                // looked at on every pass, so its card comes down within about a second at every level. Before
+                // the log is read: the lines the game wrote as it closed make no card after it is gone.
+                self.look_for_game(now);
             }
             self.presence.tick(now);
             self.publish(&mut on_state);
             let mut wait = scan_at.saturating_duration_since(Instant::now());
-            // The log is read once a second while there is one to read (Basic reads none).
-            if self.presence.reads_log() {
+            // Once a second while a game is followed: its log is read (Basic reads none), and the game looked at.
+            if self.presence.reads_log() || self.game.is_some() {
                 wait = wait.min(LOG);
             }
             if let Some(change) = self.presence.next_change(now) {
                 let change = Duration::from_millis(u64::try_from(change).unwrap_or(0));
                 wait = wait.min(change + LATE);
             }
-            // What the loop's own work took isn't sleep; what the wait takes beyond its time is.
-            self.sleep.held(now_millis());
+            // What the loop's own work took isn't sleep; what the wait takes beyond its time is. The work is
+            // timed by the steady clock, so a sleep that began during it is still told.
+            let worked = Millis::try_from(began.elapsed().as_millis()).unwrap_or(Millis::MAX);
+            self.sleep.held(now_millis(), worked);
             match self.inbox.recv_timeout(wait) {
                 Ok(event) => {
                     let now = now_millis();
@@ -594,27 +637,80 @@ impl App {
         }
     }
 
-    /// The three-second look: the settings file, what is due, the game, and its log while that isn't found.
+    /// The three-second look: the settings file, the system's days, what is due, the game, and its log while that
+    /// isn't found.
     fn look_around(&mut self, now: Millis) {
-        if self.settings.reload_if_changed() {
-            self.settings_changed(now);
-        }
+        self.reload_settings(now);
+        self.follow_days(now);
         self.due(now);
-        // Off means off: the game is looked for only while the card is on, or to see the end of a run already
-        // followed.
-        if self.power || self.game.is_some() {
-            let found = match &mut self.watch {
-                Watch::Scanner(scanner) => scanner.look(),
-                Watch::Assumed(game) => Some(*game),
-                Watch::Told => self.game,
-            };
-            self.game_seen(found, now);
-        }
+        self.look_for_game(now);
         if self.presence.wants_log() {
             self.looks += 1;
             if self.looks <= EAGER_LOOKS || self.looks.is_multiple_of(10) {
                 self.locate(now);
             }
+        }
+    }
+
+    /// Reads the settings file again if it changed (another instance's command, or the player's own hand), and
+    /// takes up what differs. A file that can't be read then changes nothing: the settings from before stay, and
+    /// that is said once.
+    fn reload_settings(&mut self, now: Millis) {
+        if !self.settings.reload_if_changed() {
+            return;
+        }
+        let trouble = self.settings.trouble();
+        if let Some(trouble) = trouble {
+            // Each file set aside is said; one that stays unreadable only the first time.
+            if trouble == Trouble::SetAside || self.trouble_told != Some(trouble) {
+                (self.notes)(&format!(
+                    "{}; the settings from before stay",
+                    trouble.said()
+                ));
+            }
+        }
+        self.trouble_told = trouble;
+        // With its file set aside, the settings from before are held here alone: written again at once, so the
+        // next command (which reads the file, not this instance) doesn't start from nothing.
+        if trouble == Some(Trouble::SetAside) {
+            self.keep();
+        }
+        self.settings_changed(now);
+    }
+
+    /// The system's days and the settings' as they are now: the zone, and the day the week starts on.
+    fn days_now(&self) -> (TimeZone, Weekday) {
+        let (zone, system_day) = (self.days)();
+        let named = self.settings.named_first_weekday();
+        (zone, named.unwrap_or(system_day))
+    }
+
+    /// The card is built with the player's own days: when the system's zone or the week's first day changed while
+    /// this runs, and only then, it is built again.
+    // Swift: Calendar.current for each card, which Foundation keeps in step with the system. Here the system is
+    // asked at the three-second look (and jiff reads its zone again every five minutes).
+    fn follow_days(&mut self, now: Millis) {
+        let (zone, first_weekday) = self.days_now();
+        if zone == self.zone && first_weekday == self.first_weekday {
+            return;
+        }
+        self.zone = zone.clone();
+        self.first_weekday = first_weekday;
+        self.presence
+            .update_calendar(Calendar::new(zone, first_weekday), now);
+    }
+
+    /// Looks whether the game runs. Off means off: it is looked for only while the card is on, or to see the end
+    /// of a run already followed.
+    fn look_for_game(&mut self, now: Millis) {
+        if self.power || self.game.is_some() {
+            let found = match &mut self.watch {
+                Watch::Scanner(scanner) => scanner.look(),
+                Watch::Assumed(game) => Some(*game),
+                Watch::Asked(look) => look(),
+                Watch::Told => self.game,
+            };
+            self.game_seen(found, now);
         }
     }
 
@@ -665,7 +761,7 @@ impl App {
                 self.look_up_career(false);
             }
             Event::SignedIn(account) => {
-                self.account_signed_in(account.as_deref());
+                self.account_signed_in(account.as_deref(), now);
                 self.presence.account_changed(now);
             }
             Event::Discord => {}
@@ -818,11 +914,7 @@ impl App {
         self.presence
             .accounts()
             .set_owner(self.settings.discord_account());
-        let first_weekday = self.settings.first_weekday();
-        if first_weekday != self.first_weekday {
-            self.first_weekday = first_weekday;
-            self.presence.update_calendar(calendar(first_weekday), now);
-        }
+        self.follow_days(now);
         let log_path = self.settings.log_path();
         if log_path != self.log_path {
             self.log_path = log_path;
@@ -832,15 +924,7 @@ impl App {
                 self.locate(now);
             }
         }
-        // A command line asked for an erase while this runs.
-        let erase_asked = self.settings.value(ERASE_ASKED).cloned();
-        if erase_asked != self.erase_asked {
-            self.erase_asked = erase_asked;
-            if self.erase_asked.is_some() {
-                (self.notes)("erasing what is remembered");
-                self.erase_career_history(now);
-            }
-        }
+        self.erase_if_asked(now);
         if level_changed || power_changed {
             self.check_presence(now);
         }
@@ -849,6 +933,26 @@ impl App {
         let wants = (level_changed && self.uses_profile()) || (power_changed && power);
         if wants && self.game.is_some() {
             self.look_up_career(false);
+        }
+    }
+
+    /// A command line asked for an erase (ERASE_ASKED holds the time it asked). The key is taken out of the file
+    /// once seen, whatever it held. Only a request made since this instance started, and later than the last one
+    /// it saw, erases: one left over from an earlier run, or come back with a settings file put back as it was,
+    /// is nobody asking.
+    fn erase_if_asked(&mut self, now: Millis) {
+        let Some(asked) = self.settings.value(ERASE_ASKED).cloned() else {
+            return;
+        };
+        self.settings.set_value(ERASE_ASKED, None);
+        self.keep();
+        let newer = |asked: &Millis| {
+            *asked >= self.started && self.erase_seen.is_none_or(|seen| *asked > seen)
+        };
+        if let Some(asked) = asked.as_i64().filter(newer) {
+            self.erase_seen = Some(asked);
+            (self.notes)("erasing what is remembered");
+            self.erase_career_history(now);
         }
     }
 
@@ -889,11 +993,21 @@ impl App {
 
     /// The first account signed in with a BattleTag set takes the profile; another gets none, and Settings says
     /// so.
-    fn account_signed_in(&mut self, account: Option<&str>) {
+    fn account_signed_in(&mut self, account: Option<&str>, now: Millis) {
+        // A command given since the last look is in the file and not here yet: read first, or saving the account
+        // would write the settings from before over it.
+        self.reload_settings(now);
         let Some(account) = account.filter(|_| !self.tag.is_empty()) else {
             return;
         };
         if self.settings.discord_account().is_none() {
+            // The account is scrambled with the salt the connection was given at the start. Kept with it: a
+            // settings file replaced since would otherwise make its own salt at the next start, and the same
+            // account would count as another.
+            if let Some(salt) = &self.salt {
+                let salt = Some(json!(salt));
+                self.settings.set_value(settings::key::ACCOUNT_SALT, salt);
+            }
             self.settings.set_discord_account(Some(account));
             self.keep();
             self.presence.accounts().set_owner(Some(account));
@@ -1070,14 +1184,9 @@ impl App {
             .as_ref()
             .map_or(&none, |profile| &profile.heroes);
         let history = self.history.current();
-        export(
-            &history,
-            heroes,
-            &calendar(self.first_weekday),
-            to,
-            &self.roots,
-        )
-        .ok()
+        let (zone, first_weekday) = self.days_now();
+        let calendar = Calendar::new(zone, first_weekday);
+        export(&history, heroes, &calendar, to, &self.roots).ok()
     }
 
     // The game.
@@ -1094,12 +1203,42 @@ impl App {
     fn game_ended(&mut self, now: Millis) {
         (self.notes)("Overwatch closed");
         self.stop_presence(now);
+        self.tonight_ended(now);
         // The run is in the history now (on the profile's thread, which the read waits for).
         self.refresh_profile();
         // Blizzard updates the profile after the game closes: one more look later finds the session that just
         // ended.
         self.catch_ups = 0;
         self.look_after_quit(now + AFTER_QUIT_DELAY);
+    }
+
+    /// The game closed: a phrase about tonight comes off the chosen card of the player's own ("Last game" isn't
+    /// true tomorrow), at any level; a Line 1 left empty shows the name. Kept, and given to the card.
+    // Swift: DiscordStudio.tonightEnded.
+    fn tonight_ended(&mut self, now: Millis) {
+        let tonight = |shelf: &DiscordCardShelf| {
+            let chosen = shelf.mine.iter().find(|card| card.id == shelf.chosen);
+            chosen.is_some_and(|card| card.phrase.as_ref().is_some_and(|p| p.words.tonight()))
+        };
+        if !tonight(&self.shelf) {
+            return;
+        }
+        // The file first: a command given since the last look isn't written over with the settings from before.
+        self.reload_settings(now);
+        let mut shelf = self.shelf.clone();
+        let chosen = shelf.chosen.clone();
+        let Some(card) = shelf.mine.iter_mut().find(|card| card.id == chosen) else {
+            return;
+        };
+        if !card.phrase.as_ref().is_some_and(|p| p.words.tonight()) {
+            return;
+        }
+        card.phrase = None;
+        card.line_one.retain(|part| *part != LineOne::Phrase);
+        if card.line_one.is_empty() {
+            card.line_one = vec![LineOne::Name];
+        }
+        self.keep_shelf(shelf, now);
     }
 
     /// Whether the card may show changed: the card or the game is looked at again.
@@ -1144,13 +1283,13 @@ impl App {
         self.found = None;
         let found = self.find_log();
         self.tell_log(found.as_ref());
-        let played_with = found
-            .as_ref()
-            .and_then(|found| PlayedWith::found(found.kind, self.roots.os));
+        let played_with = found.as_ref().and_then(|found| self.played_with(found));
         self.presence.update_played_with(played_with, now);
-        // When it opened: the system's word; a game only taken as running opened at no known time.
-        let launched = match self.watch {
+        // When it opened: the system's word. A game only taken as running, or one the system won't tell the
+        // start of, opened at no known time (Swift passes none then too): every line of the log is its own.
+        let launched = match &self.watch {
             Watch::Assumed(_) => None,
+            Watch::Scanner(scanner) if !scanner.start_known() => None,
             _ => Some(game.started),
         };
         self.presence
@@ -1192,13 +1331,17 @@ impl App {
         }
         self.dirty = true;
         self.tell_log(found.as_ref());
-        let played_with = found
-            .as_ref()
-            .and_then(|found| PlayedWith::found(found.kind, self.roots.os));
+        let played_with = found.as_ref().and_then(|found| self.played_with(found));
         self.presence.update_played_with(played_with, now);
         self.presence
             .follow(found.as_ref().map(|found| found.log.as_path()), now);
         self.found = found;
+    }
+
+    /// What the card names as the launcher: the kind of the place the log is in, also for a log the player named
+    /// there (locate::played_kind).
+    fn played_with(&self, found: &Candidate) -> Option<PlayedWith<'static>> {
+        PlayedWith::found(locate::played_kind(&self.roots, found), self.roots.os)
     }
 
     /// Says where the log is, by what the place is and never by its path (a home folder has a name in it).
@@ -1316,6 +1459,15 @@ fn server(settings: &Settings) -> Option<&str> {
 /// The player's own days: the computer's zone, and the day their week starts on.
 pub fn calendar(first_weekday: Weekday) -> Calendar {
     Calendar::new(TimeZone::system(), first_weekday)
+}
+
+/// The day the player's week starts on: the system's own (Swift: Calendar.current.firstWeekday), unless the
+/// settings name one ("firstWeekday").
+// Swift: the Mac's calendar always. Here the settings can name another day, and off a Mac, where the system isn't
+// asked, they are the only way to a week that doesn't start on Monday.
+pub fn first_weekday(settings: &Settings) -> Weekday {
+    let system = crate::time::system_first_weekday;
+    settings.named_first_weekday().unwrap_or_else(system)
 }
 
 /// A look's answer in words, without what it found.

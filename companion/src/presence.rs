@@ -429,7 +429,8 @@ impl<S: Sink> Presence<S> {
     }
 
     /// The player's own days: the zone, and the day a week starts on.
-    // Swift: asks the system's calendar each time. Here whoever keeps the settings gives it.
+    // Swift: asks the system's calendar for each card. Here the app gives it, and gives it again when the
+    // system's zone or the week's first day changed (App::follow_days).
     pub fn update_calendar(&mut self, calendar: Calendar, now: Millis) {
         self.calendar = calendar;
         self.refresh(now);

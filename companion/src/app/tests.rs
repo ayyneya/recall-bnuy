@@ -5,14 +5,16 @@
 use super::*;
 use crate::career::profile::CareerProfile;
 use crate::design::code;
-use crate::design::template::{CardLine, CardPiece, DiscordCardDesign, TonightLine};
+use crate::design::template::{
+    CardLine, CardPiece, DiscordCardDesign, LinePhrase, PhraseWords, TonightLine,
+};
 use crate::event::stamp;
 use crate::http::{FetchError, Response};
 use crate::paths::TempFolder;
 use crate::tracker::PlayedRun;
 use std::ffi::OsString;
 use std::io::Write;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 const READY: &str = "#=[VC] Auto-Join Enabled Flags 0000 -> 0005";
 const TAG: &str = "pyxee#11248";
@@ -99,6 +101,8 @@ struct Bench {
     fake: Arc<FakeOverFast>,
     cards: Arc<Mutex<Vec<Option<Value>>>>,
     notes: Arc<Mutex<Vec<String>>>,
+    /// The system's days, as the test has them: UTC and weeks from Monday until it says otherwise.
+    days: Arc<Mutex<(TimeZone, Weekday)>>,
 }
 
 impl Bench {
@@ -108,6 +112,7 @@ impl Bench {
             fake: Arc::default(),
             cards: Arc::default(),
             notes: Arc::default(),
+            days: Arc::new(Mutex::new((TimeZone::UTC, Weekday::Monday))),
         }
     }
     fn paths(&self) -> AppPaths {
@@ -156,8 +161,10 @@ impl Bench {
             notes: Arc::new(move |note| lock(&notes).push(note.to_string())),
         }
     }
-    fn app_on(&self, os: Os, log: Option<PathBuf>) -> App {
-        let parts = Parts {
+    /// The test's own parts: its home folder, its OverFast and its days, and the game as `watch` has it.
+    fn parts(&self, os: Os, watch: Watch) -> Parts {
+        let days = self.days.clone();
+        Parts {
             roots: Roots {
                 os,
                 home: Some(self.home()),
@@ -165,9 +172,12 @@ impl Bench {
                 documents: None,
             },
             fetch: self.fake.clone(),
-            watch: Watch::Told,
-        };
-        App::with(self.setup(log), parts).unwrap()
+            watch,
+            days: Box::new(move || lock(&days).clone()),
+        }
+    }
+    fn app_on(&self, os: Os, log: Option<PathBuf>) -> App {
+        App::with(self.setup(log), self.parts(os, Watch::Told)).unwrap()
     }
     /// An app off a Mac, following a log the player named.
     fn app(&self) -> App {
@@ -182,15 +192,43 @@ impl Bench {
     fn asked(&self) -> usize {
         lock(&self.fake.asked).len()
     }
-}
-
-/// A game that opened ten minutes ago.
-fn game(pid: u32) -> Game {
-    Game {
-        pid,
-        started: (now_millis() - 600_000) / 1000 * 1000,
+    fn noted(&self, note: &str) -> usize {
+        let notes = lock(&self.notes);
+        notes.iter().filter(|told| told.as_str() == note).count()
+    }
+    /// Line 2 of the card that is up; none when it has none.
+    fn line_two(&self) -> Option<String> {
+        let card = self.last_card().expect("a card is up");
+        card["state"].as_str().map(str::to_string)
     }
 }
+
+/// A game that opened ten minutes before the tests began. The same start whenever it is asked: two calls a second
+/// apart name the same run.
+fn game(pid: u32) -> Game {
+    static STARTED: OnceLock<Millis> = OnceLock::new();
+    Game {
+        pid,
+        started: *STARTED.get_or_init(|| (now_millis() - 600_000) / 1000 * 1000),
+    }
+}
+
+/// A card of the player's own, as someone shared it.
+fn own_card(name: &str) -> DiscordCardDesign {
+    DiscordCardDesign::new(name.to_lowercase(), name)
+}
+
+/// Put on the shelf and in use, as the command line's `card add` and `card use` do.
+fn use_cards(settings: &mut Settings, all: &[&DiscordCardDesign], chosen: &str) {
+    let mut shelf = cards::read(settings);
+    for card in all {
+        cards::add(&mut shelf, &code::encode(card));
+    }
+    assert!(cards::choose(&mut shelf, chosen).is_some());
+    cards::save(settings, &shelf);
+}
+
+const HOUR: Millis = 3_600_000;
 
 /// Takes in everything the profile's thread has to say, until it has nothing more to do.
 fn settle(app: &mut App) {
@@ -251,7 +289,8 @@ fn full_through_recall_on_a_mac_is_swifts_card() {
     assert_eq!(bench.asked(), 0, "nothing is asked before the game opens");
     assert!(app.state().profile.battle_tag_set && !app.state().game);
     let now = now_millis();
-    app.game_seen(Some(game(7)), now);
+    let opened = game(7);
+    app.game_seen(Some(opened), now);
     let state = app.state();
     assert!(state.game && state.profile.looking_up);
     let found = state.log.unwrap();
@@ -276,7 +315,7 @@ fn full_through_recall_on_a_mac_is_swifts_card() {
     assert_eq!(card["details"], "pyxee · In Menus");
     // The first look, with no session yet: all-time, and the player's icon (Swift: DiscordCardTests.defaultCard).
     assert_eq!(card["state"], "This season · Comp 6–4");
-    assert_eq!(card["timestamps"]["start"], game(7).started / 1000);
+    assert_eq!(card["timestamps"]["start"], opened.started / 1000);
     assert_eq!(
         card["assets"],
         json!({
@@ -302,7 +341,7 @@ fn full_through_recall_on_a_mac_is_swifts_card() {
     assert!(!profile.looking_up && !profile.offline && profile.looked_up.is_some());
     // The same game seen again changes nothing, and asks nothing.
     let (sent, asked) = (bench.sent(), bench.asked());
-    app.game_seen(Some(game(7)), now + 3000);
+    app.game_seen(Some(opened), now + 3000);
     app.presence.tick(now + 3000);
     assert_eq!((bench.sent(), bench.asked()), (sent, asked));
     // Nothing told names the player, the tag, or what the card says.
@@ -368,6 +407,53 @@ fn full_elsewhere_names_no_launcher() {
     );
 }
 
+/// Recall's own log, named by the player (`log <file>` or `--log`): the card is still Recall's, and the log is
+/// still told as the player's choice.
+#[test]
+fn recalls_log_named_by_the_player_is_still_recalls() {
+    let bench = Bench::new("app-named");
+    bench.settings(|settings| {
+        settings.set_level(PresenceLevel::Full);
+        settings.set_battle_tag(TAG);
+    });
+    let log = bench.log(RECALL_LOG);
+    let mut app = bench.app_on(Os::Mac, Some(log.clone()));
+    app.game_seen(Some(game(7)), now_millis());
+    settle(&mut app);
+    let found = app.state().log.unwrap();
+    assert_eq!((found.label().as_str(), &found.log), ("Chosen log", &log));
+    let card = bench.last_card().unwrap();
+    assert_eq!(
+        card["assets"]["small_text"],
+        "Tank Emerald 1 · 6v6 Gold 2 · Playing on Mac with Recall"
+    );
+    assert_eq!(
+        buttons(&card),
+        [
+            (
+                "Get Recall for Mac".to_string(),
+                "https://github.com/AsherJN/recall".to_string()
+            ),
+            ("Career Profile".to_string(), CAREER_PAGE.to_string()),
+        ]
+    );
+    assert!(lock(&bench.notes)
+        .iter()
+        .any(|note| note == "following the log: Chosen log"));
+    // Named in the settings while it runs, and the same log found by itself after: Recall's either way.
+    drop(app);
+    let mut app = bench.app_on(Os::Mac, None);
+    app.game_seen(Some(game(8)), now_millis());
+    settle(&mut app);
+    assert_eq!(app.state().log.unwrap().label(), "Recall");
+    let sent = bench.sent();
+    bench.settings(|settings| settings.set_log_path(Some(&log)));
+    app.look_around(now_millis());
+    assert_eq!(app.state().log.unwrap().label(), "Chosen log");
+    assert_eq!(bench.sent(), sent, "the same card");
+    assert_eq!(buttons(&bench.last_card().unwrap()).len(), 2);
+}
+
 /// Swift: presencePower and syncPresence. Off while the game runs: the card comes down, the run is still followed
 /// into the history; no run starts while off.
 #[test]
@@ -375,7 +461,8 @@ fn the_power_button() {
     let bench = Bench::new("app-power");
     let mut app = bench.app();
     let now = now_millis();
-    app.game_seen(Some(game(7)), now);
+    let opened = game(7);
+    app.game_seen(Some(opened), now);
     assert_eq!(bench.last_card().unwrap()["details"], "In Menus");
     app.obey(Command::SetPower(false), now + 1000);
     assert_eq!(
@@ -397,7 +484,7 @@ fn the_power_button() {
     settle(&mut app);
     let history = app.history.current();
     assert_eq!(history.runs.len(), 1);
-    assert_eq!(history.runs[0].start, game(7).started);
+    assert_eq!(history.runs[0].start, opened.started);
     assert_eq!(history.runs[0].matches, Some(0));
     // Off, with no game: nothing starts, and nothing is looked for.
     let sent = bench.sent();
@@ -442,16 +529,7 @@ fn the_level() {
     drop(app);
     let mut setup = bench.setup(Some(bench.home().join("Overwatch.log")));
     setup.level = Some(PresenceLevel::Normal);
-    let parts = Parts {
-        roots: Roots {
-            os: Os::Linux,
-            home: Some(bench.home()),
-            env: &no_env,
-            documents: None,
-        },
-        fetch: bench.fake.clone(),
-        watch: Watch::Told,
-    };
+    let parts = bench.parts(Os::Linux, Watch::Told);
     let mut app = App::with(setup, parts).unwrap();
     assert_eq!(app.state().level, PresenceLevel::Normal);
     bench.settings(|settings| settings.set_power(false));
@@ -469,16 +547,7 @@ fn the_level() {
     drop(app);
     let mut setup = bench.setup(Some(bench.home().join("Overwatch.log")));
     setup.level = Some(PresenceLevel::Normal);
-    let parts = Parts {
-        roots: Roots {
-            os: Os::Linux,
-            home: Some(bench.home()),
-            env: &no_env,
-            documents: None,
-        },
-        fetch: bench.fake.clone(),
-        watch: Watch::Told,
-    };
+    let parts = bench.parts(Os::Linux, Watch::Told);
     let mut app = App::with(setup, parts).unwrap();
     assert_eq!(app.state().level, PresenceLevel::Normal);
     bench.settings(|settings| settings.set_level(PresenceLevel::Live));
@@ -726,13 +795,73 @@ fn erase_and_undo() {
     assert!(!bench.paths().profile_file().exists());
 }
 
+/// The command line's `erase --yes` to a running instance (ERASE_ASKED): the key is taken out of the file once
+/// seen, and only a request made since this start, and later than the last one seen, erases.
+#[test]
+fn only_a_new_request_erases() {
+    let bench = Bench::new("app-erase-asked");
+    // Left in the file by a request to an earlier run.
+    bench.settings(|settings| settings.set_value(ERASE_ASKED, Some(json!(123))));
+    let mut app = bench.app();
+    let now = now_millis();
+    let played = PlayedRun {
+        start: now - 86_400_000,
+        end: now - 80_000_000,
+        matches: Some(3),
+        slept: None,
+    };
+    app.career.session_ended_now(played.clone());
+    settle(&mut app);
+    assert_eq!(bench.on_disk().value(ERASE_ASKED), None, "taken out");
+    assert_eq!((app.erases, app.history.current().runs.len()), (0, 1));
+    // The file comes back as it once was (a copy put back, a sync, an editor's save): nobody asked.
+    bench.settings(|settings| settings.set_value(ERASE_ASKED, Some(json!(123))));
+    app.look_around(now + 3_000);
+    settle(&mut app);
+    assert_eq!(bench.on_disk().value(ERASE_ASKED), None);
+    assert_eq!((app.erases, app.history.current().runs.len()), (0, 1));
+    assert_eq!(bench.noted("erasing what is remembered"), 0);
+    // Asked now: erased, once, and the key is gone from the file.
+    let asked = now_millis();
+    bench.settings(|settings| settings.set_value(ERASE_ASKED, Some(json!(asked))));
+    app.look_around(now + 6_000);
+    settle(&mut app);
+    assert_eq!(bench.on_disk().value(ERASE_ASKED), None);
+    assert_eq!((app.erases, app.history.current().runs.len()), (1, 0));
+    assert_eq!(bench.noted("erasing what is remembered"), 1);
+    app.look_around(now + 9_000);
+    assert_eq!(app.erases, 1);
+    // The same request back in the file, or something that is no time at all: nothing more is erased.
+    app.career.session_ended_now(played);
+    for again in [
+        json!(asked),
+        json!("now"),
+        json!(asked as f64 + 0.5),
+        json!(null),
+    ] {
+        bench.settings(|settings| settings.set_value(ERASE_ASKED, Some(again)));
+        app.look_around(now + 12_000);
+        settle(&mut app);
+        assert_eq!(bench.on_disk().value(ERASE_ASKED), None);
+        assert_eq!((app.erases, app.history.current().runs.len()), (1, 1));
+    }
+    // A later one erases again.
+    bench.settings(|settings| settings.set_value(ERASE_ASKED, Some(json!(asked + 1))));
+    app.look_around(now + 15_000);
+    settle(&mut app);
+    assert_eq!((app.erases, app.history.current().runs.len()), (2, 0));
+    // The other settings are as they were.
+    assert_eq!(bench.on_disk().level(), PresenceLevel::Live);
+}
+
 /// Swift: quitting while the game runs. The run so far goes into the history at once.
 #[test]
 fn quitting_keeps_the_run_so_far() {
     let bench = Bench::new("app-quit");
     let mut app = bench.app();
     let now = now_millis();
-    app.game_seen(Some(game(7)), now);
+    let opened = game(7);
+    app.game_seen(Some(opened), now);
     app.obey(Command::Quit, now + 1000);
     assert!(app.quit);
     app.quitting(now + 2000);
@@ -745,7 +874,7 @@ fn quitting_keeps_the_run_so_far() {
     assert_eq!(history.runs.len(), 1);
     assert_eq!(
         (history.runs[0].start, history.runs[0].end),
-        (game(7).started, now + 2000)
+        (opened.started, now + 2000)
     );
     drop(app);
     // Kept in the file: the next start reads it.
@@ -763,12 +892,366 @@ fn asleep_with_the_game_open_is_not_play() {
     app.woke(now);
     app.woke(now + 3_000);
     // The loop's own work is held apart; what the wait took beyond its time is sleep.
-    app.sleep.held(now + 4_000);
+    app.sleep.held(now + 4_000, 1_000);
     app.woke(now + 204_000);
     app.woke(now + 205_000);
     app.game_seen(None, now + 300_000);
     settle(&mut app);
     assert_eq!(app.history.current().runs[0].slept, Some(200_000));
+    // A sleep that began while the loop was at its own work (five milliseconds of it, by the steady clock, and
+    // eight hours by the wall's) is counted too.
+    let night = 8 * HOUR;
+    let again = Game {
+        pid: 8,
+        started: now + 300_000,
+    };
+    app.woke(now + 300_000);
+    app.game_seen(Some(again), now + 300_000);
+    app.woke(now + 301_000);
+    app.sleep.held(now + 301_000 + night, 5);
+    app.woke(now + 302_000 + night);
+    app.woke(now + 303_000 + night);
+    app.game_seen(None, now + 400_000 + night);
+    settle(&mut app);
+    let history = app.history.current();
+    assert_eq!(history.runs.len(), 2);
+    assert_eq!(history.runs[1].slept, Some(night + 1_000 - 5));
+}
+
+/// The system won't say when the game started (Windows, for a process it may not ask): no start is passed on, and
+/// every line of the log is this run's, as in Swift. The time it was first seen only tells one run from the next.
+#[test]
+fn a_game_whose_start_the_system_wont_tell() {
+    let bench = Bench::new("app-no-start");
+    let log = bench.log("Overwatch.log");
+    let now = now_millis();
+    // First seen now: the menus, reached five minutes ago, would be an earlier run's by that.
+    let seen = Game {
+        pid: 7,
+        started: now,
+    };
+    let scanner = Scanner::found_without_start(seen);
+    let parts = bench.parts(Os::Linux, Watch::Scanner(Box::new(scanner)));
+    let mut app = App::with(bench.setup(Some(log.clone())), parts).unwrap();
+    app.game_seen(Some(seen), now);
+    assert_eq!(bench.last_card().unwrap()["details"], "In Menus");
+    assert_eq!(app.report()["log"], json!({"state": "found", "events": 1}));
+    drop(app);
+    // Told when it started, the same lines are an earlier run's: nothing is known of this one yet.
+    let mut app = App::with(bench.setup(Some(log)), bench.parts(Os::Linux, Watch::Told)).unwrap();
+    app.game_seen(Some(seen), now);
+    assert_eq!(bench.last_card().unwrap()["details"], "In a Match");
+}
+
+/// Swift: DiscordStudio.tonightEnded (DiscordMotionTests.tonight). The game closes: a phrase about tonight comes
+/// off the chosen card, and one that isn't about tonight stays.
+#[test]
+fn a_phrase_about_tonight_comes_off_when_the_game_closes() {
+    let bench = Bench::new("app-tonight");
+    let mut chill = own_card("Chill");
+    chill.line_one = vec![LineOne::Phrase];
+    chill.phrase = Some(LinePhrase::new(PhraseWords::ChillNight));
+    let mut friends = own_card("Friends");
+    friends.line_one = vec![LineOne::Phrase, LineOne::PlaceOnly];
+    friends.phrase = Some(LinePhrase::new(PhraseWords::WithFriends));
+    let mut maining = own_card("Maining");
+    maining.line_one = vec![LineOne::Phrase];
+    maining.phrase = Some(LinePhrase::new(PhraseWords::Flexing));
+    bench.settings(|settings| {
+        settings.set_level(PresenceLevel::Custom);
+        use_cards(settings, &[&chill, &friends, &maining], "Chill");
+    });
+    let mut app = bench.app();
+    let now = now_millis();
+    let kept = |bench: &Bench, at: usize| {
+        let card = cards::read(&bench.on_disk()).mine[at].clone();
+        (card.line_one, card.phrase.map(|phrase| phrase.words))
+    };
+    app.game_seen(Some(game(7)), now);
+    assert_eq!(
+        bench.last_card().unwrap()["details"],
+        "Chill night · In Menus"
+    );
+    // A command given just before the game closes is not written over.
+    bench.settings(|settings| settings.set_power(true));
+    app.game_seen(None, now + 60_000);
+    assert_eq!(kept(&bench, 0), (vec![LineOne::Name], None));
+    assert_eq!(
+        kept(&bench, 1).1,
+        Some(PhraseWords::WithFriends),
+        "only the card in use"
+    );
+    let shelf = cards::read(&bench.on_disk());
+    assert_eq!(shelf.chosen, shelf.mine[0].id);
+    assert_eq!(bench.on_disk().value("discordPresence"), Some(&json!(true)));
+    // Tomorrow's game: nothing of tonight on it.
+    app.game_seen(Some(game(8)), now + 120_000);
+    assert_eq!(bench.last_card().unwrap()["details"], "In Menus");
+    // At any level, and with the rest of Line 1 kept (the card is the chosen one though Full shows Default).
+    app.obey(Command::ChooseCard("friends".into()), now + 121_000);
+    app.obey(Command::SetLevel(PresenceLevel::Full), now + 122_000);
+    app.game_seen(None, now + 180_000);
+    assert_eq!(kept(&bench, 1), (vec![LineOne::PlaceOnly], None));
+    // A phrase that isn't about tonight stays, and so does a ready-made card.
+    app.obey(Command::ChooseCard("maining".into()), now + 181_000);
+    app.game_seen(Some(game(9)), now + 240_000);
+    app.game_seen(None, now + 300_000);
+    assert_eq!(
+        kept(&bench, 2),
+        (vec![LineOne::Phrase], Some(PhraseWords::Flexing))
+    );
+    app.obey(Command::ChooseCard("default".into()), now + 301_000);
+    let before = cards::read(&bench.on_disk());
+    app.game_seen(Some(game(10)), now + 360_000);
+    app.game_seen(None, now + 420_000);
+    assert_eq!(cards::read(&bench.on_disk()), before);
+}
+
+/// Swift: Calendar.current.firstWeekday. The week starts on the system's day unless the settings name one, and a
+/// change of either while this runs is followed at the next look.
+#[test]
+fn the_weeks_first_day_is_the_systems_unless_the_settings_name_one() {
+    let bench = Bench::new("app-week");
+    let now = now_millis();
+    // The night this is (a game at 1 am is the evening before): a week from this day began today, and a week from
+    // tomorrow's day six days ago.
+    let today = CareerHistory::night(now, &Calendar::utc()).weekday();
+    let tomorrow = today.wrapping_add(1);
+    lock(&bench.days).1 = today;
+    let mut week = own_card("Week");
+    week.line_two = vec![CardLine::new(CardPiece::Tonight(TonightLine::Week))];
+    bench.settings(|settings| {
+        settings.set_level(PresenceLevel::Custom);
+        use_cards(settings, &[&week], "Week");
+    });
+    let mut app = bench.app();
+    // Three hours played a day ago.
+    app.career.session_ended_now(PlayedRun {
+        start: now - 28 * HOUR,
+        end: now - 25 * HOUR,
+        matches: Some(2),
+        slept: None,
+    });
+    app.game_seen(Some(game(7)), now);
+    assert_eq!(app.first_weekday, today);
+    assert_eq!(bench.line_two(), None, "the week began today");
+    // Nothing changed: the card isn't built again.
+    let sent = bench.sent();
+    app.look_around(now + 3_000);
+    assert_eq!(bench.sent(), sent);
+    // The system's week starts on another day now.
+    lock(&bench.days).1 = tomorrow;
+    app.look_around(now + 6_000);
+    let played = Some("This week · 3h played".to_string());
+    assert_eq!(
+        (app.first_weekday, bench.line_two()),
+        (tomorrow, played.clone())
+    );
+    assert_eq!(bench.sent(), sent + 1);
+    // A day named in the settings is the player's own, whatever the system says.
+    bench.settings(|settings| settings.set_first_weekday(today));
+    app.look_around(now + 9_000);
+    assert_eq!((app.first_weekday, bench.line_two()), (today, None));
+    lock(&bench.days).1 = today.wrapping_add(2);
+    app.look_around(now + 12_000);
+    assert_eq!((app.first_weekday, bench.line_two()), (today, None));
+    // No day named any more: the system's again.
+    bench.settings(|settings| settings.set_value(settings::key::FIRST_WEEKDAY, None));
+    app.look_around(now + 15_000);
+    assert_eq!(app.first_weekday, today.wrapping_add(2));
+    assert_eq!(bench.line_two(), played);
+    // For the command line's export, which has no app to ask: the same rule, with the computer's own day.
+    let mut settings = Settings::in_memory();
+    assert_eq!(
+        first_weekday(&settings),
+        crate::time::system_first_weekday()
+    );
+    settings.set_first_weekday(Weekday::Saturday);
+    assert_eq!(first_weekday(&settings), Weekday::Saturday);
+}
+
+/// Swift: Calendar.current for each card. The system's time zone changes while this runs (a flight, a zone set by
+/// hand): this week, tonight and today are the new zone's from the next look on.
+#[test]
+fn the_time_zone_is_followed_while_running() {
+    let bench = Bench::new("app-zone");
+    let now = now_millis();
+    let (here, there) = (TimeZone::UTC, TimeZone::fixed(jiff::tz::offset(14)));
+    let started = |zone: &TimeZone| {
+        let calendar = Calendar::new(zone.clone(), Weekday::Monday);
+        CareerHistory::week(now, &calendar).unwrap().start
+    };
+    // The two zones' weeks start ten hours apart at least. Three hours played from the earlier start are this
+    // week's in that zone, and last week's in the other.
+    let from = started(&here).min(started(&there));
+    assert!((started(&here) - started(&there)).abs() >= 10 * HOUR);
+    let line =
+        |zone: &TimeZone| (started(zone) == from).then(|| "This week · 3h played".to_string());
+    let mut week = own_card("Week");
+    week.line_two = vec![CardLine::new(CardPiece::Tonight(TonightLine::Week))];
+    bench.settings(|settings| {
+        settings.set_level(PresenceLevel::Custom);
+        use_cards(settings, &[&week], "Week");
+    });
+    let mut app = bench.app();
+    app.career.session_ended_now(PlayedRun {
+        start: from,
+        end: from + 3 * HOUR,
+        matches: Some(2),
+        slept: None,
+    });
+    app.game_seen(Some(game(7)), now);
+    assert_eq!(bench.line_two(), line(&here));
+    let sent = bench.sent();
+    app.look_around(now + 3_000);
+    assert_eq!(bench.sent(), sent, "the same zone: nothing is built again");
+    lock(&bench.days).0 = there.clone();
+    app.look_around(now + 6_000);
+    assert_eq!(app.zone, there);
+    assert_eq!(bench.line_two(), line(&there));
+    assert_eq!(bench.sent(), sent + 1);
+    app.look_around(now + 9_000);
+    assert_eq!(bench.sent(), sent + 1);
+    lock(&bench.days).0 = here.clone();
+    app.look_around(now + 12_000);
+    assert_eq!(bench.line_two(), line(&here));
+}
+
+/// Discord names the account signed in between two looks at the settings file: what a command wrote there since
+/// isn't written over, and the salt the account was scrambled with is kept with it.
+#[test]
+fn signing_in_keeps_what_the_file_holds() {
+    let bench = Bench::new("app-signed-in");
+    bench.settings(|settings| settings.set_battle_tag(TAG));
+    let mut app = bench.app();
+    let now = now_millis();
+    settle(&mut app);
+    // The command line's `level full`, and READY before the next look.
+    bench.settings(|settings| settings.set_level(PresenceLevel::Full));
+    app.handle(Event::SignedIn(Some("one".into())), now);
+    let kept = bench.on_disk();
+    assert_eq!(
+        (kept.level(), kept.discord_account()),
+        (PresenceLevel::Full, Some("one"))
+    );
+    assert_eq!(app.state().level, PresenceLevel::Full);
+    app.look_around(now + 3_000);
+    assert_eq!(app.state().level, PresenceLevel::Full);
+    settle(&mut app);
+    // The settings file is replaced while this runs (removed, then `tag` again): the account is kept with the
+    // salt Discord's connection has scrambled it with since the start, not left for the next start to make one.
+    app.salt = Some("THE-SALT".into());
+    std::fs::remove_file(bench.paths().settings_file()).unwrap();
+    bench.settings(|settings| settings.set_battle_tag(TAG));
+    app.handle(Event::SignedIn(Some("one".into())), now + 4_000);
+    let mut kept = bench.on_disk();
+    assert_eq!(kept.discord_account(), Some("one"));
+    assert_eq!(kept.account_salt(), "THE-SALT");
+    assert!(!kept.changed(), "the salt was in the file");
+    settle(&mut app);
+}
+
+/// A settings file that can't be read while this runs changes nothing: the settings from before stay, and it is
+/// said once, by the files' names alone. The command line says it too.
+#[test]
+fn a_settings_file_that_cant_be_read_is_said() {
+    let bench = Bench::new("app-unreadable");
+    bench.settings(|settings| {
+        settings.set_level(PresenceLevel::Full);
+        settings.set_battle_tag(TAG);
+    });
+    let mut app = bench.app();
+    let now = now_millis();
+    app.game_seen(Some(game(7)), now);
+    settle(&mut app);
+    assert_eq!(bench.last_card().unwrap()["details"], "pyxee · In Menus");
+    let (file, sent) = (bench.paths().settings_file(), bench.sent());
+    let aside = file.with_file_name("settings.unreadable.json");
+    // A slip of the hand: a comma too many.
+    let good = std::fs::read_to_string(&file).unwrap();
+    let broken = good.trim_end().trim_end_matches('}').to_string() + ",}";
+    std::fs::write(&file, &broken).unwrap();
+    app.look_around(now + 3_000);
+    app.look_around(now + 6_000);
+    settle(&mut app);
+    let state = app.state();
+    assert_eq!(state.level, PresenceLevel::Full);
+    assert!(state.profile.battle_tag_set && state.game);
+    assert_eq!(bench.sent(), sent, "the card stays as it was");
+    assert_eq!(std::fs::read_to_string(&aside).unwrap(), broken);
+    // And they are in the file again, for the next command to read.
+    let kept = bench.on_disk();
+    assert_eq!(
+        (kept.level(), kept.battle_tag(), kept.trouble()),
+        (PresenceLevel::Full, TAG, None)
+    );
+    let said = "settings.json could not be read and was set aside as settings.unreadable.json; the settings \
+                from before stay";
+    assert_eq!(bench.noted(said), 1);
+    assert_eq!(bench.noted("the level changed"), 0);
+    // Mended: read as any change.
+    std::fs::write(&file, good.replace("\"full\"", "\"live\"")).unwrap();
+    app.look_around(now + 9_000);
+    assert_eq!(app.state().level, PresenceLevel::Live);
+    // There, but not to be read (a folder in its place): said once, however often it is looked at.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    app.look_around(now + 12_000);
+    std::fs::create_dir(file.join("inside")).unwrap();
+    app.look_around(now + 15_000);
+    app.look_around(now + 18_000);
+    let said =
+        "settings.json could not be read, and is left as it is; the settings from before stay";
+    assert_eq!(bench.noted(said), 1);
+    assert_eq!(app.state().level, PresenceLevel::Live);
+    assert!(app.state().profile.battle_tag_set);
+    // Nothing told has the folder in it.
+    let home = bench.folder.path("").to_string_lossy().into_owned();
+    let notes = lock(&bench.notes).join("\n");
+    assert!(
+        !notes.contains(home.trim_end_matches(['/', '\\'])),
+        "{notes}"
+    );
+    drop(app);
+    std::fs::remove_dir_all(&file).unwrap();
+
+    // The command line, which reads the file for the first time: a change says the file was set aside, and that
+    // a new one is started; status says it too.
+    let run = |action: &crate::cli::Action| {
+        let mut out = Vec::new();
+        crate::cli::execute(action, &bench.paths(), &mut out)
+            .map(|()| String::from_utf8(out).unwrap())
+    };
+    let aside_said =
+        "settings.json could not be read and was set aside as settings.unreadable.json";
+    std::fs::write(&file, &broken).unwrap();
+    assert_eq!(
+        run(&crate::cli::Action::Power(false)).unwrap(),
+        format!("{aside_said}; a new one is started.\nThe card is off.\n")
+    );
+    assert_eq!(
+        run(&crate::cli::Action::Power(true)).unwrap(),
+        "The card is on.\n"
+    );
+    // A command that can't be done still says what became of the file.
+    std::fs::write(&file, &broken).unwrap();
+    let problem = run(&crate::cli::Action::Tag(Some("pyxee".into()))).unwrap_err();
+    assert!(problem.ends_with(&format!("({aside_said})")), "{problem}");
+    std::fs::write(&file, &broken).unwrap();
+    let status = run(&crate::cli::Action::Status).unwrap();
+    assert_eq!(
+        status.lines().last(),
+        Some(format!("{aside_said}.").as_str())
+    );
+    assert!(!run(&crate::cli::Action::Status)
+        .unwrap()
+        .contains("could not be read"));
+    // And a run that starts with such a file says it as it starts.
+    std::fs::write(&file, &broken).unwrap();
+    lock(&bench.notes).clear();
+    let app = bench.app();
+    assert_eq!(bench.noted(aside_said), 1);
+    assert_eq!(app.state().level, PresenceLevel::Live);
 }
 
 /// Swift: DiscordStudio's use, importCode and delete, and the shelf kept in the settings.
@@ -907,19 +1390,7 @@ fn one_instance_and_forgetting() {
     let bench = Bench::new("app-instance");
     bench.settings(|settings| settings.set_battle_tag(TAG));
     let mut app = bench.app();
-    let second = App::with(
-        bench.setup(None),
-        Parts {
-            roots: Roots {
-                os: Os::Linux,
-                home: Some(bench.home()),
-                env: &no_env,
-                documents: None,
-            },
-            fetch: bench.fake.clone(),
-            watch: Watch::Told,
-        },
-    );
+    let second = App::with(bench.setup(None), bench.parts(Os::Linux, Watch::Told));
     assert!(matches!(second, Err(Problem::AlreadyRunning)));
     assert_eq!(
         Problem::AlreadyRunning.to_string(),
@@ -959,16 +1430,7 @@ fn the_loop_wakes_for_commands() {
     let bench = Bench::new("app-loop");
     let mut setup = bench.setup(Some(bench.log("Overwatch.log")));
     setup.assume_running = true;
-    let parts = Parts {
-        roots: Roots {
-            os: Os::Linux,
-            home: Some(bench.home()),
-            env: &no_env,
-            documents: None,
-        },
-        fetch: bench.fake.clone(),
-        watch: Watch::Assumed(game(7)),
-    };
+    let parts = bench.parts(Os::Linux, Watch::Assumed(game(7)));
     let app = App::with(setup, parts).unwrap();
     let remote = app.remote();
     let states: Arc<Mutex<Vec<State>>> = Arc::default();
@@ -1004,4 +1466,67 @@ fn the_loop_wakes_for_commands() {
     assert_eq!(*lock(&bench.cards).last().unwrap(), None);
     // Taken as running, the game opened at no known time: every line of the log is this run's.
     assert_eq!(states[0].card.as_ref().unwrap()["details"], "In Menus");
+}
+
+/// Swift: the game's process ending takes the card down at once. Here the loop looks at a game it follows on every
+/// pass: the card is down within about a second at every level (Basic reads no log, and still wakes for this),
+/// and what the game wrote as it closed makes no card after it is gone.
+#[test]
+fn the_card_comes_down_as_the_game_closes() {
+    const MATE: &str = "#=[VC] MemberAdded 603564719 23f9aaaf 0d4cbeb2@4a95b6d2 22f891df false";
+    const JOINED: &str = "==[VC] Notified Lobby of Active channel NONE -> TEAM";
+    for level in [PresenceLevel::Normal, PresenceLevel::Live] {
+        let bench = Bench::new("app-closing");
+        let log = bench.log("Overwatch.log");
+        let mut setup = bench.setup(Some(log.clone()));
+        setup.level = Some(level);
+        let running = Arc::new(Mutex::new(Some(game(7))));
+        let asked = running.clone();
+        let watch = Watch::Asked(Box::new(move || *lock(&asked)));
+        let app = App::with(setup, bench.parts(Os::Linux, watch)).unwrap();
+        let remote = app.remote();
+        let closed: Arc<Mutex<Option<Instant>>> = Arc::default();
+        let (at, up) = (closed.clone(), bench.cards.clone());
+        // Between two of the three-second looks, a little after the card went up: the game's last lines (a team
+        // channel joined long enough ago to be a match at once), and it is gone.
+        let closing = std::thread::spawn(move || {
+            while lock(&up).is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            let mut file = std::fs::OpenOptions::new().append(true).open(log).unwrap();
+            let time = stamp(now_millis() - 20_000);
+            for line in [MATE, JOINED] {
+                write!(
+                    file,
+                    "[1752] [ALW] [VoiceChat] [External(0)] [External()] [{time}]: {line}\r\n"
+                )
+                .unwrap();
+            }
+            drop(file);
+            *lock(&at) = Some(Instant::now());
+            *lock(&running) = None;
+        });
+        let mut down = None;
+        app.run(|state| {
+            if !state.game && down.is_none() {
+                down = Some(Instant::now());
+                remote.send(Command::Quit);
+            }
+        });
+        closing.join().unwrap();
+        let late = down.unwrap().duration_since(lock(&closed).unwrap());
+        assert!(
+            late < Duration::from_millis(1_900),
+            "{level:?}: down {late:?} after the game closed"
+        );
+        let cards = lock(&bench.cards);
+        let details: Vec<Option<&str>> = cards
+            .iter()
+            .map(|card| card.as_ref().and_then(|card| card["details"].as_str()))
+            .collect();
+        let menus = (level == PresenceLevel::Live).then_some("In Menus");
+        assert_eq!(details, [menus, None], "{level:?}");
+        assert!(cards[0].is_some() && cards[1].is_none(), "{level:?}");
+    }
 }
