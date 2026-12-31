@@ -1,0 +1,45 @@
+name: Check companion
+# Builds and tests the standalone Discord activity (companion/) on the three systems it is for. Nothing is released
+# from here.
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['companion/**', '.github/workflows/companion.yml']
+  workflow_dispatch:
+concurrency:
+  group: companion-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: companion
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy
+          rustc --version
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked
+      - name: Without the network feature
+        run: cargo check --locked --no-default-features
+      - name: Release build
+        run: cargo build --locked --release
+      - name: Size
+        shell: bash
+        run: ls -l target/release/ow-presence*
