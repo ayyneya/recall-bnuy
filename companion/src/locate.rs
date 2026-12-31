@@ -955,13 +955,15 @@ mod tests {
             }
             assert_eq!(computer.labels(&Hints::default()), ["Steam"]);
         }
-        // A library on another drive, as libraryfolders.vdf lists it, with the game played there since.
+        // A library on another drive, as libraryfolders.vdf lists it, with the game played there since. Steam writes
+        // a backslash doubled (the tests' folders have them on Windows).
+        let written = |path: &Path| path.display().to_string().replace('\\', "\\\\");
         let drive = computer.folder("mnt/games/SteamLibrary");
         let list = format!(
             "\"libraryfolders\"\n{{\n\t\"0\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"label\"\t\t\"\"\n\t\t\"apps\"\n\t\t{{\n\t\t\t\"228980\"\t\t\"390123\"\n\t\t}}\n\t}}\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n\t\"2\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t}}\n}}\n",
-            computer.at(".local/share/Steam").display(),
-            drive.display(),
-            computer.at("mnt/unplugged").display(),
+            written(&computer.at(".local/share/Steam")),
+            written(&drive),
+            written(&computer.at("mnt/unplugged")),
         );
         computer.file(".local/share/Steam/steamapps/libraryfolders.vdf", &list);
         assert_eq!(computer.found(), is("Steam", own), "no prefix there yet");
