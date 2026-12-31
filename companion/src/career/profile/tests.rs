@@ -147,6 +147,8 @@ fn not_found() -> Response {
 struct FakeOverFast {
     asked: Mutex<Vec<(String, Duration)>>,
     answers: Mutex<HashMap<String, Response>>,
+    /// How much had been asked each time it was told to rest.
+    rested: Mutex<Vec<usize>>,
 }
 
 impl FakeOverFast {
@@ -182,6 +184,11 @@ impl Fetch for FakeOverFast {
         let answer = lock(&self.answers).get(&path).cloned();
         // As the real one's words can: the address is in them.
         answer.ok_or_else(|| FetchError::NoAnswer(format!("{url}: connection refused")))
+    }
+
+    fn rest(&self) {
+        let asked = self.count();
+        lock(&self.rested).push(asked);
     }
 }
 
@@ -1175,4 +1182,50 @@ fn names_whatever_their_capitals() {
     assert!(same_name("AME\u{301}LIE", "Amélie"));
     assert!(!same_name("Twin", "Twins"));
     assert!(same("Player-1234", "Player-1234") && !same("Player-1234", "player-1234"));
+}
+
+#[test]
+fn a_look_over_lets_its_way_out_rest() {
+    // What a look asked over is let go once the look is told, and never between two asks of one look.
+    let bench = Bench::new("profile-rests");
+    let fake = &bench.fake;
+    let profile = bench.profile();
+    let (summary_path, whole) = ("/players/Player-1234/summary", "/players/Player-1234");
+    let rested = || lock(&fake.rested).clone();
+    assert!(rested().is_empty(), "nothing before anything is asked");
+    fake.ok(summary_path, summary(100));
+    let played = mode(20, 10, 10, &[("reinhardt", 12000)]);
+    fake.ok(whole, whole_profile(&played, None));
+    // The first look asks three times (the summary, the heroes, the whole profile), and rests after the third.
+    let (status, card) = bench.look(&profile, "Player#1234", T0);
+    assert!(matches!(status, Status::Found(_)) && card.is_some());
+    assert_eq!(fake.requests(), [summary_path, HEROES, whole]);
+    bench.settle(&profile);
+    assert_eq!(rested().first(), Some(&3));
+    // A run ended, and a look that asks nothing (the answer is fresh): nothing more asked, the card as it was.
+    profile.session_ended(run(at(1.0), at(3.0), Some(2)));
+    let (_, again) = bench.look(&profile, "Player#1234", at(5.0));
+    assert_eq!((fake.count(), again.is_some()), (3, true));
+    // The next look, later: the profile changed, so the summary and the whole of it; then rest again.
+    fake.ok(summary_path, summary(200));
+    let played = mode(23, 12, 11, &[("reinhardt", 13800)]);
+    fake.ok(whole, whole_profile(&played, None));
+    let (_, card) = bench.look(&profile, "Player#1234", at(22.0));
+    assert_eq!(
+        last_of(&card).map(|last| last.competitive),
+        Some(Tally::new(3, 2, 1))
+    );
+    assert_eq!(fake.last(2), [summary_path, whole]);
+    bench.settle(&profile);
+    let rested = rested();
+    // After each look's last ask, never in the middle of one.
+    assert!(
+        rested.contains(&5) && rested.iter().all(|asked| [3, 5].contains(asked)),
+        "{rested:?}"
+    );
+    assert!(rested.is_sorted(), "{rested:?}");
+    // The history the looks and the run changed is what it always was.
+    let kept = profile.history().current();
+    assert_eq!((kept.runs.len(), kept.changes.len()), (1, 1));
+    assert_eq!(kept.runs[0].matches, Some(2));
 }

@@ -5,6 +5,7 @@
 //! http, since the BattleTag is in the address.
 
 use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// What the server answered, whatever its status.
@@ -63,6 +64,10 @@ impl std::error::Error for FetchError {}
 /// One GET, waited for: the answer whatever its status, within `timeout` in all.
 pub trait Fetch: Send + Sync {
     fn get(&self, url: &str, timeout: Duration) -> Result<Response, FetchError>;
+
+    /// Nothing more is asked for a while (a look at the profile is over): what was kept open for the next ask can
+    /// be let go. Most keep nothing.
+    fn rest(&self) {}
 }
 
 /// A function answers too (the tests' server).
@@ -72,6 +77,41 @@ where
 {
     fn get(&self, url: &str, timeout: Duration) -> Result<Response, FetchError> {
         self(url, timeout)
+    }
+}
+
+/// A way out made at the first ask and let go at `rest`. The asks of one look share it, and so its connection;
+/// between looks, which are ten minutes apart at least, nothing of it is held: no connection too old to use again,
+/// none of its buffers.
+pub struct UntilRest<F> {
+    make: fn() -> F,
+    made: Mutex<Option<Arc<F>>>,
+}
+
+impl<F> UntilRest<F> {
+    pub fn new(make: fn() -> F) -> Self {
+        Self {
+            make,
+            made: Mutex::new(None),
+        }
+    }
+
+    /// An ask that stopped in the middle leaves what was made as it was: still good to use.
+    fn made(&self) -> MutexGuard<'_, Option<Arc<F>>> {
+        self.made.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<F: Fetch> Fetch for UntilRest<F> {
+    fn get(&self, url: &str, timeout: Duration) -> Result<Response, FetchError> {
+        // Held by the ask itself, not under the lock: a `rest` meanwhile lets go once the answer is in.
+        let way = Arc::clone(self.made().get_or_insert_with(|| Arc::new((self.make)())));
+        way.get(url, timeout)
+    }
+
+    fn rest(&self) {
+        let made = self.made().take();
+        drop(made);
     }
 }
 
@@ -197,11 +237,10 @@ pub use real::Https;
 #[cfg(feature = "net")]
 mod real {
     use super::*;
-    use std::sync::Arc;
     use std::time::Instant;
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
-    /// The real thing: rustls with ring, no cookies, no cache. Kept for the program's life, so one look's asks share
+    /// The real thing: rustls with ring, no cookies, no cache. Kept for one look (`UntilRest`), whose asks share
     /// a connection.
     // Swift: URLSession also asks through the proxy of System Settings. Here a proxy is taken from the environment
     // alone (HTTPS_PROXY, ALL_PROXY, NO_PROXY: ureq's own way); the system's setting isn't read yet.
@@ -349,6 +388,53 @@ mod tests {
         let none = fetch.get("https://x/down", Duration::from_secs(15));
         assert_eq!(none, Err(FetchError::NoAnswer("offline".into())));
         assert_eq!(none.unwrap_err().to_string(), "no answer: offline");
+    }
+
+    #[test]
+    fn made_at_the_first_ask_and_let_go_at_rest() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static MADE: AtomicUsize = AtomicUsize::new(0);
+        static GONE: AtomicUsize = AtomicUsize::new(0);
+        /// Answers with which one it is, and what was asked.
+        struct Way(usize);
+        impl Fetch for Way {
+            fn get(&self, url: &str, _: Duration) -> Result<Response, FetchError> {
+                Ok(Response::new(200, format!("{} {url}", self.0)))
+            }
+        }
+        impl Drop for Way {
+            fn drop(&mut self) {
+                GONE.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        fn make() -> Way {
+            Way(MADE.fetch_add(1, Ordering::SeqCst) + 1)
+        }
+        let counts = || (MADE.load(Ordering::SeqCst), GONE.load(Ordering::SeqCst));
+        let kept = UntilRest::new(make);
+        let ask = |url: &str| kept.get(url, Duration::from_secs(15)).unwrap().body;
+        // Nothing is made before something is asked, and a rest with nothing made is nothing.
+        kept.rest();
+        assert_eq!(counts(), (0, 0));
+        // One look's asks share the one made at its first.
+        assert_eq!(ask("https://x/summary"), b"1 https://x/summary");
+        assert_eq!(ask("https://x/heroes"), b"1 https://x/heroes");
+        assert_eq!(ask("https://x/players"), b"1 https://x/players");
+        assert_eq!(counts(), (1, 0));
+        // The look over: let go, once. The next look's first ask makes another.
+        kept.rest();
+        kept.rest();
+        assert_eq!(counts(), (1, 1));
+        assert_eq!(ask("https://x/summary"), b"2 https://x/summary");
+        assert_eq!(counts(), (2, 1));
+        drop(kept);
+        assert_eq!(counts(), (2, 2));
+        // A function that answers for the server keeps nothing: its rest is nothing, and it answers on.
+        let server = |url: &str, _: Duration| Ok(Response::new(200, url));
+        let fetch: &dyn Fetch = &server;
+        fetch.rest();
+        let again = fetch.get("https://x/heroes", Duration::from_secs(30));
+        assert_eq!(again.unwrap().body, b"https://x/heroes");
     }
 
     #[test]
@@ -567,6 +653,79 @@ mod real_tests {
             .unwrap();
         assert_eq!(missing.status, 404);
         assert_eq!(missing.body, br#"{"error":"Player not found"}"#);
+    }
+
+    /// A server on this computer that keeps each connection open for as long as the asker does, and tells what
+    /// happens: a connection opened, something asked on it, the connection closed from the other end.
+    fn serve_keeping_open() -> (String, Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let (told, heard) = channel();
+        thread::spawn(move || {
+            for (number, stream) in listener.incoming().enumerate() {
+                let Ok(stream) = stream else { return };
+                let number = number + 1;
+                if told.send(format!("opened {number}")).is_err() {
+                    return;
+                }
+                while let Some(head) = head(&stream) {
+                    let first = head.lines().next().unwrap_or_default().to_string();
+                    let body = format!("connection {number}");
+                    let length = body.len();
+                    let answer =
+                        format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{body}");
+                    if told.send(first).is_err() || (&stream).write_all(answer.as_bytes()).is_err()
+                    {
+                        return;
+                    }
+                }
+                if told.send(format!("closed {number}")).is_err() {
+                    return;
+                }
+            }
+        });
+        (base, heard)
+    }
+
+    #[test]
+    fn one_looks_asks_share_a_connection_which_rest_lets_go() {
+        let (base, heard) = serve_keeping_open();
+        let next = || heard.recv_timeout(WAIT).expect("the server's word");
+        let https = UntilRest::new(Https::new);
+        let ask = |path: &str| {
+            let answer = https.get(&format!("{base}{path}"), WAIT).unwrap();
+            (answer.status, String::from_utf8(answer.body).unwrap())
+        };
+        // A look: its three asks on one connection.
+        for path in [
+            "/players/player-1234/summary",
+            "/heroes",
+            "/players/player-1234",
+        ] {
+            assert_eq!(ask(path), (200, "connection 1".to_string()));
+        }
+        assert_eq!(next(), "opened 1");
+        assert_eq!(next(), "get /players/player-1234/summary http/1.1");
+        assert_eq!(next(), "get /heroes http/1.1");
+        assert_eq!(next(), "get /players/player-1234 http/1.1");
+        assert!(
+            heard.try_recv().is_err(),
+            "kept open while the look goes on"
+        );
+        // The look over: the connection is closed at once, not held until whenever the next look is.
+        https.rest();
+        assert_eq!(next(), "closed 1");
+        // The next look opens its own.
+        assert_eq!(
+            ask("/players/player-1234/summary"),
+            (200, "connection 2".to_string())
+        );
+        assert_eq!(next(), "opened 2");
+        assert_eq!(next(), "get /players/player-1234/summary http/1.1");
+        https.rest();
+        https.rest();
+        assert_eq!(next(), "closed 2");
+        assert!(heard.try_recv().is_err());
     }
 
     #[test]
