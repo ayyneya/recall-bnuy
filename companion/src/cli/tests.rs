@@ -462,6 +462,60 @@ fn a_log_whose_path_is_not_text() {
     }
 }
 
+/// Two of the player's own cards under one name: the later one is told with its id, the one way to reach it.
+#[test]
+fn two_cards_of_one_name() {
+    let bench = Bench::new("cli-same-name");
+    let code = bench.run(&["card", "code", "show-off"]).unwrap();
+    for _ in 0..3 {
+        bench.run(&["card", "add", code.trim()]).unwrap();
+    }
+    let shelf = cards::read(&bench.settings());
+    let names: Vec<&str> = shelf.mine.iter().map(|card| card.shown_name()).collect();
+    assert_eq!(names, ["Show-off 2", "Show-off 2", "Show-off 2"]);
+    let later = shelf.mine[1].id.clone();
+    let list = bench.run(&["card", "list"]).unwrap();
+    let lines: Vec<&str> = list.lines().collect();
+    assert_eq!(lines[0], "  (yours)    Show-off 2");
+    assert_eq!(lines[1], format!("  (yours)    Show-off 2  (id {later})"));
+    assert_eq!(
+        lines[2],
+        format!("  (yours)    Show-off 2  (id {})", shelf.mine[2].id)
+    );
+    assert_eq!(lines[3], "* default    Default");
+    // By the id the list tells, it is used, shared and removed.
+    bench.run(&["card", "use", &later]).unwrap();
+    assert_eq!(cards::read(&bench.settings()).chosen, later);
+    let list = bench.run(&["card", "list"]).unwrap();
+    assert_eq!(
+        list.lines().nth(1),
+        Some(&*format!("* (yours)    Show-off 2  (id {later})"))
+    );
+    let by_name = bench.run(&["card", "code", "Show-off 2"]).unwrap();
+    assert_eq!(bench.run(&["card", "code", &later]).unwrap(), by_name);
+    bench.run(&["card", "remove", &later]).unwrap();
+    let left = cards::read(&bench.settings());
+    assert_eq!(left.mine.len(), 2);
+    assert!(left.mine.iter().all(|card| card.id != later));
+    // A name that is another card's id reaches that card: the player's own one is told with its id too.
+    let mut settings = bench.settings();
+    let mut shelf = cards::read(&settings);
+    shelf.mine[0].name = "main".into();
+    cards::save(&mut settings, &shelf);
+    settings.save().unwrap();
+    let list = bench.run(&["card", "list"]).unwrap();
+    // Without the mark: which one is in use after the removal isn't this test's.
+    let lines: Vec<&str> = list.lines().map(|line| &line[2..]).collect();
+    assert_eq!(
+        lines[0],
+        format!("(yours)    main  (id {})", shelf.mine[0].id)
+    );
+    assert_eq!(
+        lines[1], "(yours)    Show-off 2",
+        "the one left of that name"
+    );
+}
+
 #[test]
 fn export_and_erase() {
     let bench = Bench::new("cli-erase");

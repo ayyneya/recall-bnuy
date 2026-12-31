@@ -456,17 +456,22 @@ fn change_cards(settings: &mut Settings, action: &CardAction) -> Result<String, 
     Ok(said)
 }
 
-/// The cards: the one in use marked, each with the id or name `card use` takes.
+/// The cards: the one in use marked, each with the id or name `card use` takes. One of the player's own goes by its
+/// name; when that name reaches another card first (`cards::find`: an earlier card of the same name, or a card
+/// whose id it is), its id is told too.
 fn card_list(settings: &Settings) -> String {
     let shelf = cards::read(settings);
     let in_use = &shelf.in_use().id;
     let mut list = String::new();
     for card in cards::listed(&shelf) {
         let mark = if &card.id == in_use { '*' } else { ' ' };
+        let name = card.shown_name();
         if card.is_ready_made() {
-            list += &format!("{mark} {:<10} {}\n", card.id, card.shown_name());
+            list += &format!("{mark} {:<10} {name}\n", card.id);
+        } else if cards::find(&shelf, name).is_some_and(|found| found.id == card.id) {
+            list += &format!("{mark} {:<10} {name}\n", "(yours)");
         } else {
-            list += &format!("{mark} {:<10} {}\n", "(yours)", card.shown_name());
+            list += &format!("{mark} {:<10} {name}  (id {})\n", "(yours)", card.id);
         }
     }
     list
