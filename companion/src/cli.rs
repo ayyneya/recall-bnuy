@@ -351,6 +351,12 @@ pub fn execute(action: &Action, paths: &AppPaths, out: &mut dyn Write) -> Result
             change(paths, &mut said, |settings| change_cards(settings, action))?
         }
         Action::Log(log) => {
+            // The settings file is text: a path that isn't can't be kept in it (Settings::set_log_path).
+            if log.as_deref().is_some_and(|log| log.to_str().is_none()) {
+                return Err(
+                    "that path isn't text and can't be kept; name it with --log for one run".into(),
+                );
+            }
             change(paths, &mut said, |settings| {
                 settings.set_log_path(log.as_deref());
                 Ok(match log {

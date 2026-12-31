@@ -430,6 +430,38 @@ fn telling_of_a_wine_prefix_names_nobody() {
     }
 }
 
+/// A path that isn't text can't be kept in the settings file: said, and nothing is changed.
+#[test]
+fn a_log_whose_path_is_not_text() {
+    #[cfg(unix)]
+    let odd: OsString = {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(b"/tmp/\xff\xfe/Overwatch.log".to_vec())
+    };
+    #[cfg(windows)]
+    let odd: OsString = {
+        use std::os::windows::ffi::OsStringExt;
+        let mut wide: Vec<u16> = r"C:\logs\".encode_utf16().collect();
+        wide.push(0xD800);
+        OsString::from_wide(&wide)
+    };
+    let bench = Bench::new("cli-odd-log");
+    let named = Action::Log(Some(PathBuf::from(odd)));
+    // Before any settings file, and with a log already chosen.
+    for chosen in [None, Some(bench.paths.data.join("Overwatch.log"))] {
+        if let Some(log) = &chosen {
+            bench.run(&["log", &log.to_string_lossy()]).unwrap();
+        }
+        let before = std::fs::read(bench.paths.settings_file()).ok();
+        let mut out = Vec::new();
+        let problem = execute(&named, &bench.paths, &mut out).unwrap_err();
+        assert!(problem.starts_with("that path isn't text"), "{problem}");
+        assert!(out.is_empty(), "nothing is said to have been done");
+        assert_eq!(std::fs::read(bench.paths.settings_file()).ok(), before);
+        assert_eq!(bench.settings().log_path(), chosen);
+    }
+}
+
 #[test]
 fn export_and_erase() {
     let bench = Bench::new("cli-erase");
