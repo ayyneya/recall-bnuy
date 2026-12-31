@@ -472,7 +472,12 @@ impl Worker {
             return;
         }
         self.status.attempts.fetch_add(1, Ordering::Relaxed);
+        // A path with nothing at it is left out before a socket is made for it (Unix; `transport::Asked`).
+        let mut asked = transport::Asked::default();
         for at in 0..self.config.paths.len() {
+            if !asked.worth(&self.config.paths, at) {
+                continue;
+            }
             let Ok(conn) = Conn::open(&self.config.paths[at]) else {
                 continue;
             };
@@ -697,6 +702,49 @@ mod tests {
             "974721ed398b33d9bd2d9eb0"
         );
         assert_eq!(scrambled("", "abc"), "ba7816bf8f01cfea414140de");
+    }
+
+    /// Discord is found past folders that aren't there and sockets that aren't there, which are asked about and
+    /// not connected to (`transport::Asked`), and past one that nobody listens on any more.
+    #[cfg(unix)]
+    #[test]
+    fn discord_is_found_past_what_is_not_there() {
+        use std::io::Read;
+        use std::os::unix::net::UnixListener;
+        // Short: a socket's path has little room on a Mac.
+        let folder = std::env::temp_dir().join(format!("owp-{}", &random_id()[..8]));
+        std::fs::create_dir_all(folder.join("there")).unwrap();
+        let socket = |inside: &str, n: usize| folder.join(inside).join(format!("discord-ipc-{n}"));
+        let mut paths: Vec<PathBuf> = (0..10).map(|n| socket("not-there", n)).collect();
+        paths.extend((0..10).map(|n| socket("there", n)));
+        drop(UnixListener::bind(socket("there", 3)).unwrap());
+        let discord = UnixListener::bind(socket("there", 7)).unwrap();
+        discord.set_nonblocking(true).unwrap();
+
+        let mut config = Config::new("1234".into(), paths);
+        config.retry = Duration::from_millis(100);
+        let ipc = DiscordIpc::new(config, |_| {}).unwrap();
+        ipc.set(Some(json!({"type": 0, "details": "In Menus"})), false);
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut client = loop {
+            match discord.accept() {
+                Ok((client, _)) => break client,
+                Err(_) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+                Err(error) => panic!("nobody came: {error}"),
+            }
+        };
+        client.set_nonblocking(false).unwrap();
+        let mut head = [0u8; 8];
+        client.read_exact(&mut head).unwrap();
+        let mut hello = vec![0u8; u32::from_le_bytes(head[4..].try_into().unwrap()) as usize];
+        client.read_exact(&mut hello).unwrap();
+        assert_eq!(head[..4], HANDSHAKE.to_le_bytes());
+        let hello: Value = serde_json::from_slice(&hello).unwrap();
+        assert_eq!(hello, json!({"v": 1, "client_id": "1234"}));
+        // At the first look.
+        assert_eq!(ipc.attempts(), 1);
+        drop(ipc);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Safe from any thread.

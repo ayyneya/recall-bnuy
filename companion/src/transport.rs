@@ -253,6 +253,73 @@ impl Conn {
     }
 }
 
+/// Asks the file system whether a path is worth making a socket for, while Discord is looked for. A socket that
+/// isn't there can't be connected to, and a folder that isn't there holds none: one question each, where finding
+/// out by connecting takes three calls for every path (a socket made, the connect refused, the socket closed), for
+/// some seventy paths at every look while Discord isn't running.
+///
+/// The answer for the path is the one the connect would have had: only "not there" (no such file or folder, or
+/// something on the way that is no folder) leaves the connect out. Whatever else the file system says, or can't
+/// say, the connect is made as before.
+#[cfg(unix)]
+#[derive(Default)]
+pub struct Asked {
+    /// The path whose folder was asked about last, by its place in the list, and whether that folder is there:
+    /// the ten paths of one folder come one after another.
+    folder: Option<(usize, bool)>,
+}
+
+#[cfg(unix)]
+impl Asked {
+    /// Whether `paths[at]` may be there to connect to.
+    pub fn worth(&mut self, paths: &[PathBuf], at: usize) -> bool {
+        let path = &paths[at];
+        // A path with no folder named is in the one the program runs in: nothing to ask about.
+        if let Some(folder) = path
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty())
+        {
+            let known = self
+                .folder
+                .filter(|(asked, _)| paths[*asked].parent() == Some(folder));
+            let there = match known {
+                Some((_, there)) => there,
+                None => {
+                    let there = may_be_there(folder);
+                    self.folder = Some((at, there));
+                    there
+                }
+            };
+            if !there {
+                return false;
+            }
+        }
+        may_be_there(path)
+    }
+}
+
+/// False only when the file system says there is nothing at the path. Links are followed, as a connect follows
+/// them.
+#[cfg(unix)]
+fn may_be_there(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(_) => true,
+        Err(error) => !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+    }
+}
+
+/// On Windows nothing is asked first: to ask about a pipe is to open it, which is the try itself.
+#[cfg(windows)]
+#[derive(Default)]
+pub struct Asked {}
+
+#[cfg(windows)]
+impl Asked {
+    pub fn worth(&mut self, _paths: &[PathBuf], _at: usize) -> bool {
+        true
+    }
+}
+
 /// Where Discord may listen, in the order tried.
 #[cfg(windows)]
 pub fn default_paths() -> Vec<PathBuf> {
@@ -443,6 +510,174 @@ mod tests {
         for (n, path) in paths.iter().enumerate() {
             assert_eq!(path, &PathBuf::from(format!("/tmp/discord-ipc-{n}")));
         }
+    }
+
+    /// A folder of the test's own, gone with it. Short: a socket's path has little room on a Mac.
+    struct Place(PathBuf);
+
+    impl Place {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("owp-{}", &crate::random_id()[..8]));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Looking for Discord as it was done before anything was asked first: a connect to every path. And as it is
+    /// done now. Many layouts of folders and sockets that are there, not there, stale, linked or something else:
+    /// the same paths answer, so the same Discord is found at the same look.
+    #[test]
+    fn asking_first_finds_what_connecting_to_every_path_found() {
+        use std::os::unix::fs::symlink;
+        use std::os::unix::net::UnixListener;
+        let place = Place::new();
+        // Numbers that look random and are the same at every run.
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut dice = |sides: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % sides
+        };
+        let (mut answered, mut left_out, mut tried, mut total) = (0, 0, 0, 0);
+        let mut first_at = std::collections::BTreeSet::new();
+        for round in 0..60 {
+            let root = place.0.join(format!("{round}"));
+            std::fs::create_dir(&root).unwrap();
+            // Listeners live for as long as their round.
+            let mut listeners = Vec::new();
+            let mut folders = Vec::new();
+            for name in ["a", "b", "c", "d", "e", "f"] {
+                let folder = root.join(name);
+                // Where the sockets of this folder are made, when it is one.
+                let inside = match dice(6) {
+                    // Not there.
+                    0 | 1 => None,
+                    // A file where the folder should be.
+                    2 => {
+                        std::fs::write(&folder, "").unwrap();
+                        None
+                    }
+                    // A link to nothing.
+                    3 => {
+                        symlink(root.join("nothing"), &folder).unwrap();
+                        None
+                    }
+                    // A link to a folder.
+                    4 => {
+                        let real = root.join(format!("{name}{name}"));
+                        std::fs::create_dir(&real).unwrap();
+                        symlink(&real, &folder).unwrap();
+                        Some(real)
+                    }
+                    _ => {
+                        std::fs::create_dir(&folder).unwrap();
+                        Some(folder.clone())
+                    }
+                };
+                folders.push(folder);
+                let Some(inside) = inside else { continue };
+                for n in 0..10 {
+                    let socket = inside.join(format!("discord-ipc-{n}"));
+                    match dice(12) {
+                        // Discord, listening.
+                        0 => listeners.push(UnixListener::bind(&socket).unwrap()),
+                        // A Discord that is gone and left its socket.
+                        1 => drop(UnixListener::bind(&socket).unwrap()),
+                        2 => std::fs::write(&socket, "").unwrap(),
+                        3 => std::fs::create_dir(&socket).unwrap(),
+                        4 => symlink(inside.join("nothing"), &socket).unwrap(),
+                        // A link to a Discord that listens.
+                        5 => {
+                            let real = inside.join(format!("s{n}"));
+                            listeners.push(UnixListener::bind(&real).unwrap());
+                            symlink(&real, &socket).unwrap();
+                        }
+                        // Most often: nothing.
+                        _ => {}
+                    }
+                }
+            }
+            let mut paths = sockets(&folders);
+            // And what no folder list has: no path at all, and a name alone.
+            paths.insert(dice(60) as usize, PathBuf::new());
+            paths.insert(dice(60) as usize, PathBuf::from("discord-ipc-0"));
+
+            let was: Vec<bool> = paths.iter().map(|path| Conn::open(path).is_ok()).collect();
+            let mut asked = Asked::default();
+            let worth: Vec<bool> = (0..paths.len()).map(|at| asked.worth(&paths, at)).collect();
+            let now: Vec<bool> = (0..paths.len())
+                .map(|at| worth[at] && Conn::open(&paths[at]).is_ok())
+                .collect();
+            assert_eq!(now, was, "round {round}");
+            assert_eq!(
+                now.iter().position(|answers| *answers),
+                was.iter().position(|answers| *answers)
+            );
+            first_at.extend(was.iter().position(|answers| *answers));
+            answered += was.iter().filter(|answers| **answers).count();
+            left_out += worth.iter().filter(|worth| !**worth).count();
+            tried += worth.iter().filter(|worth| **worth).count();
+            total += paths.len();
+            drop(listeners);
+        }
+        // Enough of each: Discords found, at many places in the list and nowhere, and most paths never tried.
+        assert_eq!(total, 60 * 62);
+        assert!(answered > 100, "{answered}");
+        assert!(first_at.len() > 10, "{first_at:?}");
+        assert!(
+            left_out > total / 2 && tried > answered,
+            "{left_out} {tried}"
+        );
+    }
+
+    /// A folder is asked about once a look, for all ten of its paths; the next look asks again.
+    #[test]
+    fn a_folder_is_asked_about_once_a_look() {
+        let place = Place::new();
+        let paths = sockets(&[place.0.join("late"), place.0.clone()]);
+        let mut asked = Asked::default();
+        assert!(!asked.worth(&paths, 0));
+        // It comes while the look is under way: the rest of its paths wait for the next look, as if this one had
+        // come a moment earlier.
+        std::fs::create_dir(place.0.join("late")).unwrap();
+        for at in 1..10 {
+            std::fs::write(&paths[at], "").unwrap();
+            assert!(!asked.worth(&paths, at), "{at}");
+        }
+        // The next folder is asked about on its own, and each of its paths.
+        std::fs::write(&paths[13], "").unwrap();
+        for at in 10..20 {
+            assert_eq!(asked.worth(&paths, at), at == 13, "{at}");
+        }
+        let mut next = Asked::default();
+        for at in 0..20 {
+            assert_eq!(next.worth(&paths, at), (1..10).contains(&at) || at == 13);
+        }
+    }
+
+    /// A path that names no folder is asked about as it is: in the folder the program runs in.
+    #[test]
+    fn a_name_alone_is_asked_about_too() {
+        // Tests run in the package's folder.
+        let here = [
+            PathBuf::from("Cargo.toml"),
+            PathBuf::from("no-such-file-here"),
+        ];
+        let mut asked = Asked::default();
+        assert_eq!(std::fs::metadata(&here[0]).is_ok(), asked.worth(&here, 0));
+        assert!(!asked.worth(&here, 1));
+        assert!(!Asked::default().worth(&[PathBuf::new()], 0));
+        // What the file system can't say isn't taken for "not there": the connect is made, and fails as before.
+        let long = [PathBuf::from(format!("/{}", "x".repeat(5_000)))];
+        assert!(Asked::default().worth(&long, 0));
+        assert!(Conn::open(&long[0]).is_err());
     }
 
     #[test]
