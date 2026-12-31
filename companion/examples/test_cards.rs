@@ -13,6 +13,7 @@ use ow_presence::career::model::{
     CareerCard, CareerHero, CareerIdentity, CareerRank, Heroes, LastSession, ModeStats, Modes,
     Role, Tally, COMPETITIVE, QUICKPLAY,
 };
+#[cfg(feature = "net")]
 use ow_presence::career::overfast;
 use ow_presence::design::catalog::{CardInputs, Known};
 use ow_presence::design::template::*;
