@@ -88,11 +88,16 @@ pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::from_min_size(pos2(x, y), vec2(w, h))
 }
 
+/// Added to the weight of light letters on a light page's dark stage, which brings them to a dark page's ink.
+const ON_LIGHT_HEAVIER: f32 = 55.0;
+
 #[derive(Clone)]
 pub struct Pen<'a> {
     pub p: Painter,
     pub art: &'a Art,
     pub th: Theme,
+    /// The window's own theme, which the letters' drawing is set for.
+    pub page: Theme,
     /// Where everything is moved by (a page on its way in).
     pub at: Vec2,
     /// The layout's steps in a point: the screen's pixels, or 1 (`--whole-points`).
@@ -376,6 +381,22 @@ impl<'a> Pen<'a> {
 
     // Text
 
+    /// Text in its letters' shapes. The window draws letters for its own theme (`fonts::follow`), too thin for light ones
+    /// on the dark stage of a light page: those are made heavier, and as wide as before.
+    fn letters(&self, text: &str, set: Type) -> Arc<Galley> {
+        let plain = set.galley(&self.p, text);
+        if self.page.dark || !self.th.dark {
+            return plain;
+        }
+        let set = Type {
+            weight: set.weight + ON_LIGHT_HEAVIER,
+            ..set
+        };
+        let wider = width(&set.galley(&self.p, text)) - width(&plain);
+        let apart = wider / text.chars().count().max(1) as f32;
+        set.track(set.tracking - apart).galley(&self.p, text)
+    }
+
     /// The width a text takes in a row.
     pub fn width(&self, text: &str, set: Type) -> f32 {
         self.up(self.own_width(text, set))
@@ -396,8 +417,8 @@ impl<'a> Pen<'a> {
         line: Option<f32>,
         color: Color32,
     ) -> f32 {
-        let galley = set.galley(&self.p, text);
-        let width = self.up(width(&galley));
+        let width = self.width(text, set);
+        let galley = self.letters(text, set);
         let baseline = top + set.line(line).1;
         self.place(x, baseline, galley, color, 1.0);
         width

@@ -117,7 +117,7 @@ impl View {
         );
 
         pen.shadow(
-            shell.translate(vec2(0.0, 12.0)),
+            shell.translate(vec2(0.0, if self.shadow_up { -12.0 } else { 12.0 })),
             16.0,
             alpha(th.shadow(), 0.3),
         );

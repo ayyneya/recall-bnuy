@@ -28,8 +28,12 @@ pub struct View {
     pub stage_follows: bool,
     /// Everything laid out on whole points, as Bunni's own screenshots are, rather than on the screen's pixels.
     pub whole_points: bool,
-    /// The card in its dark colours on a light page too.
-    pub card_dark: bool,
+    /// A light card on the dark stage of a light page. Bunni's comments say so, but its dark `colorScheme` is set round
+    /// the whole stage (DiscordEditor.swift, CardStage), so the card is dark too.
+    pub card_light: bool,
+    /// The pop-out's shadow above it, as in Bunni's own screenshots: the way those were taken turns shadows over. On the
+    /// Mac's screen it falls.
+    pub shadow_up: bool,
     /// The level and the part the marks glide from.
     pub level_from: PresenceLevel,
     pub slot_from: Slot,
@@ -69,7 +73,8 @@ impl View {
             theme,
             stage_follows: false,
             whole_points: false,
-            card_dark: false,
+            card_light: false,
+            shadow_up: false,
             level_from: PresenceLevel::STANDARD,
             slot_from: Slot::LineTwo,
             off_since: None,
@@ -89,10 +94,10 @@ impl View {
 
     /// The colours of the pop-out and its card.
     fn on_card(&self) -> Theme {
-        if self.card_dark {
-            Theme::DARK
-        } else {
+        if self.card_light {
             self.theme
+        } else {
+            self.on_stage()
         }
     }
 
@@ -152,6 +157,7 @@ impl View {
             p: ui.painter().with_clip_rect(ui.max_rect()),
             art: &art,
             th: self.theme,
+            page: self.theme,
             at: Vec2::ZERO,
             grid: if self.whole_points {
                 1.0

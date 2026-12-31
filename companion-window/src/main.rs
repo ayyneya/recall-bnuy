@@ -6,8 +6,9 @@
 //!   ow-presence-window --measure
 //!
 //! For pictures of the other states: --level basic|live|full|customize, --off, --phone.
-//! To set beside Bunni 1.6.7.2's screenshots: --stage-light --whole-points (its stage followed the page then, and they
-//! are laid out on whole points). --card-dark: the card dark on a light page.
+//! To set beside Bunni 1.6.7.2's screenshots: --stage-light --whole-points --shadow-up (its stage and card followed the
+//! page then; the pictures are laid out on whole points, and the way they were taken turned the shadows over).
+//! --card-light: a light card on the dark stage, as the Swift's comments have it.
 
 mod art;
 mod draw;
@@ -37,7 +38,8 @@ pub struct Options {
     pub phone: bool,
     pub stage_follows: bool,
     pub whole_points: bool,
-    pub card_dark: bool,
+    pub card_light: bool,
+    pub shadow_up: bool,
     pub inter: bool,
     pub reduce_motion: bool,
     pub scale: f32,
@@ -54,7 +56,8 @@ fn options() -> Result<Options, String> {
         phone: false,
         stage_follows: false,
         whole_points: false,
-        card_dark: false,
+        card_light: false,
+        shadow_up: false,
         inter: false,
         reduce_motion: false,
         scale: 1.0,
@@ -69,7 +72,8 @@ fn options() -> Result<Options, String> {
             "--dark" => options.dark = Some(true),
             "--stage-light" => options.stage_follows = true,
             "--whole-points" => options.whole_points = true,
-            "--card-dark" => options.card_dark = true,
+            "--card-light" => options.card_light = true,
+            "--shadow-up" => options.shadow_up = true,
             "--inter" => options.inter = true,
             "--reduce-motion" => options.reduce_motion = true,
             "--off" => options.off = true,

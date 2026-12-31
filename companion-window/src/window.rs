@@ -63,7 +63,8 @@ pub fn run(options: Options) -> Result<(), Box<dyn std::error::Error>> {
                 let mut view = View::new(now_millis(), Theme { dark });
                 view.stage_follows = options.stage_follows;
                 view.whole_points = options.whole_points;
-                view.card_dark = options.card_dark;
+                view.card_light = options.card_light;
+                view.shadow_up = options.shadow_up;
                 view.model.page = options.page;
                 view.model.level = options.level;
                 view.level_from = options.level;
