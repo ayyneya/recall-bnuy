@@ -380,6 +380,54 @@ fn telling() {
         short(Path::new("/elsewhere/b.log"), Some(home)),
         "/elsewhere/b.log"
     );
+    // Nor with the name Wine gives the folder after drive_c/users, the login's, below the home folder or not.
+    let below = "drive_c/users/janedoe/Documents/Overwatch/Logs/Overwatch.log";
+    let told = "drive_c/users/<user>/Documents/Overwatch/Logs/Overwatch.log";
+    for (prefix, shown) in [
+        ("/home/someone/.wine", "~/.wine"),
+        ("/mnt/games/pfx", "/mnt/games/pfx"),
+    ] {
+        let short = short(&Path::new(prefix).join(below), Some(home));
+        assert_eq!(Path::new(&short), Path::new(shown).join(told), "{short}");
+        assert!(!short.contains("janedoe"), "{short}");
+    }
+    // The last part is what was asked after, never a login's folder.
+    for whole in [
+        "/pfx/drive_c/users/Overwatch.log",
+        "/pfx/drive_c/users",
+        "/users/me/drive_c/a/b",
+    ] {
+        assert_eq!(
+            Path::new(&short(Path::new(whole), Some(home))),
+            Path::new(whole)
+        );
+    }
+}
+
+/// `status` and `where` tell a log in a Wine prefix without the login's name.
+#[test]
+fn telling_of_a_wine_prefix_names_nobody() {
+    let bench = Bench::new("cli-prefix");
+    let logs = "prefix/drive_c/users/janedoe/Documents/Overwatch/Logs";
+    let log = bench.folder.path(logs).join("Overwatch.log");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "").unwrap();
+    bench.run(&["log", &log.to_string_lossy()]).unwrap();
+    for command in ["status", "where"] {
+        let said = bench.run(&[command]).unwrap();
+        assert!(!said.contains("janedoe"), "{command}: {said}");
+        let told = said.lines().find(|line| line.contains("Chosen log: "));
+        let told = told.unwrap_or_else(|| panic!("{command}: {said}"));
+        let shown = Path::new("drive_c")
+            .join("users")
+            .join("<user>")
+            .join("Documents");
+        assert!(
+            told.contains(&*shown.to_string_lossy()),
+            "{command}: {said}"
+        );
+        assert!(told.ends_with("Overwatch.log"), "{command}: {said}");
+    }
 }
 
 #[test]

@@ -17,7 +17,7 @@ use crate::process::Scanner;
 use crate::settings::{PresenceLevel, Settings};
 use crate::{now_millis, transport, APP_NAME};
 use serde_json::json;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
@@ -574,12 +574,33 @@ fn look(settings: &Settings) -> (bool, Hints) {
     (game.is_some(), hints)
 }
 
-/// A path with the home folder as "~": the account's name stays out of what gets pasted elsewhere.
+/// A path with the home folder as "~", and the folder after a Wine prefix's drive_c/users, which Wine names after
+/// the login, as "<user>": the account's name stays out of what gets pasted elsewhere.
 fn short(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
-        Some(below) => Path::new("~").join(below).display().to_string(),
-        None => path.display().to_string(),
+        Some(below) => Path::new("~").join(nameless(below)).display().to_string(),
+        None => nameless(path).display().to_string(),
     }
+}
+
+/// The path with "<user>" for the folder that follows drive_c/users, when more follows it (the last part is the
+/// file or folder asked after).
+fn nameless(path: &Path) -> PathBuf {
+    let parts: Vec<&OsStr> = path.iter().collect();
+    let is = |part: &OsStr, name: &str| {
+        let part = part.to_str();
+        part.is_some_and(|part| part.eq_ignore_ascii_case(name))
+    };
+    let user = |at: usize| {
+        at + 1 < parts.len() && is(parts[at - 2], "drive_c") && is(parts[at - 1], "users")
+    };
+    let Some(user) = (2..parts.len()).find(|at| user(*at)) else {
+        return path.to_path_buf();
+    };
+    let mut told: PathBuf = parts[..user].iter().collect();
+    told.push("<user>");
+    told.extend(&parts[user + 1..]);
+    told
 }
 
 /// Whether Discord's socket is there, asked without connecting.
