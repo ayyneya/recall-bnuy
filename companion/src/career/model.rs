@@ -592,7 +592,7 @@ fn capitalized(word: &str) -> String {
 }
 
 /// A number as the card writes it, in English: "14,032".
-fn grouped(value: i64) -> String {
+pub(crate) fn grouped(value: i64) -> String {
     let digits = value.unsigned_abs().to_string();
     let mut written = String::with_capacity(digits.len() + digits.len() / 3 + 1);
     if value < 0 {
