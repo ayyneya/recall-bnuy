@@ -2,7 +2,7 @@
 name = "ow-presence"
 version = "0.1.0"
 edition = "2021"
-description = "Prototype: a Discord Rich Presence card for Overwatch, from the game's own log"
+description = "A Discord Rich Presence card for Overwatch, from the game's own log, on macOS, Windows and Linux"
 license = "Apache-2.0"
 publish = false
 
@@ -17,11 +17,25 @@ path = "src/main.rs"
 [dependencies]
 # "termination" also catches SIGTERM/SIGHUP and a closed console window, so the card comes down then too.
 ctrlc = { version = "3.5", features = ["termination"] }
+jiff = "1.1.1"
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11.3"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+unicode-normalization = "0.1.26"
+unicode-properties = "0.1.5"
+unicode-segmentation = "1.14.0"
+# The career profile's one outside call (OverFast), behind the "net" feature so the rest builds without a TLS stack.
+# rustls with ring and bundled roots: no OpenSSL to install, and only a C compiler to build.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"], optional = true }
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"], optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipes"] }
+
+[features]
+default = ["net"]
+net = ["dep:ureq", "dep:rustls"]

@@ -1,16 +1,27 @@
 //! Discord Rich Presence for Overwatch, on its own: finds the game, follows its log, tells Discord.
 //! Ported from Recall's Swift (app/Sources/Discord/DiscordPresence.swift), which is the reference.
 
+pub mod app;
 pub mod card;
+pub mod career;
 pub mod cli;
+pub mod design;
 pub mod event;
+pub mod http;
 pub mod ipc;
 pub mod locate;
+pub mod paths;
+pub mod presence;
 pub mod process;
+pub mod rules;
 pub mod runner;
+pub mod settings;
+pub mod sleep;
 pub mod tail;
+pub mod time;
 pub mod tracker;
 pub mod transport;
+pub mod words;
 
 /// Milliseconds since 1970 (UTC), the log's own precision.
 pub type Millis = i64;
